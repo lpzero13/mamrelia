@@ -1,0 +1,165 @@
+{% extends "base.html" %}
+{% block title %}Einnahmen &amp; Rechnungen{% endblock %}
+{% block content %}
+<div class="heading">
+  <div>
+    <h1>Einnahmen &amp; Rechnungen</h1>
+    <p>Bezahlt: <b class="money">{{ paid_sum|eur }}</b> · Offen: <b class="money">{{ open_sum|eur }}</b> ({{ open_count }}) · {{ draft_count }} Entwürfe</p>
+  </div>
+  <div class="actions">
+    <a class="btn" href="{% url 'customers' %}">{% icon "circle-user-round" %}Kunden</a>
+    <a class="btn" href="{% url 'services' %}">{% icon "layers" %}Leistungen</a>
+    <a class="btn" href="{% url 'new' %}?art=income">{% icon "plus" %}Manuelle Einnahme</a>
+    <a class="btn primary" href="{% url 'invoice_new' %}">{% icon "file-text" %}Neue Rechnung</a>
+  </div>
+</div>
+
+{% if profile.vat_status == "unknown" %}
+<a href="{% url 'prefs' %}#steuerprofil" class="alert warning">
+  {% icon "circle-alert" %}
+  <span>Umsatzsteuerstatus ist noch ungeklärt. Bitte vor dem Ausstellen der ersten Rechnung im Steuerprofil festlegen.</span>
+  {% icon "arrow-right" %}
+</a>
+{% elif vat_check.level == "danger" or vat_check.level == "warning" %}
+<a href="{% url 'year' %}#ust" class="alert warning">
+  {% icon "circle-alert" %}
+  <span>§ 19 UStG ({{ vat_check.status_label }}): {{ vat_check.headline }}</span>
+  {% icon "arrow-right" %}
+</a>
+{% endif %}
+
+<div class="filter-bar">
+  <div class="tabs">
+    <a class="tab {% if status_filter == 'all' %}active{% endif %}" href="?{% if selected_year %}jahr={{ selected_year }}&amp;{% endif %}status=all">Alle</a>
+    <a class="tab {% if status_filter == 'open' %}active{% endif %}" href="?{% if selected_year %}jahr={{ selected_year }}&amp;{% endif %}status=open">Offen ({{ open_count }})</a>
+    <a class="tab {% if status_filter == 'paid' %}active{% endif %}" href="?{% if selected_year %}jahr={{ selected_year }}&amp;{% endif %}status=paid">Bezahlt ({{ paid_count }})</a>
+    <a class="tab {% if status_filter == 'draft' %}active{% endif %}" href="?{% if selected_year %}jahr={{ selected_year }}&amp;{% endif %}status=draft">Entwürfe ({{ draft_count }})</a>
+    <a class="tab {% if status_filter == 'cancelled' %}active{% endif %}" href="?{% if selected_year %}jahr={{ selected_year }}&amp;{% endif %}status=cancelled">Storniert</a>
+  </div>
+  <form method="get" class="actions">
+    <input type="hidden" name="status" value="{{ status_filter }}">
+    <select name="jahr" aria-label="Jahr filtern" class="auto-submit">
+      <option value="all" {% if not selected_year %}selected{% endif %}>Alle Jahre</option>
+      {% for y in years %}<option value="{{ y }}" {% if selected_year == y %}selected{% endif %}>{{ y }}</option>{% endfor %}
+    </select>
+    <noscript><button>Filtern</button></noscript>
+  </form>
+</div>
+
+{% for g in month_groups %}
+<section class="sheet month-block">
+  <div class="month-head">
+    <h2>{{ g.label }} <span class="chip neutral">{{ g.count }}</span></h2>
+    <div class="month-sums">
+      <span>Bezahlt <b class="money plus">{{ g.paid_sum|eur }}</b></span>
+      {% if g.open_sum %}<span>Offen <b class="money attention">{{ g.open_sum|eur }}</b></span>{% endif %}
+    </div>
+  </div>
+  {% for row in g.rows %}
+    {% if row.type == "invoice" %}
+      {% with inv=row.inv %}
+      <div class="inv-row">
+        <a href="{% url 'invoice_detail' inv.pk %}" class="line entry {% if inv.status == 'cancelled' %}muted{% endif %}">
+          <span class="glyph {% if inv.status == 'draft' %}lilac{% elif inv.kind == 'correction' or inv.status == 'cancelled' %}warm{% endif %}">
+            {% icon "file-text" %}
+          </span>
+          <span class="grow">
+            <b>{{ inv.display_title }} · {{ inv.recipient_name }}</b>
+            <small>
+              {{ inv.issue_day|date:"d.m.Y" }} · Eigene Rechnung
+              {% if inv.due_day and inv.kind == "invoice" and inv.status == "issued" and inv.remaining %} · fällig {{ inv.due_day|date:"d.m.Y" }}{% endif %}
+              {% if inv.paid_day %} · bezahlt am {{ inv.paid_day|date:"d.m.Y" }}{% endif %}
+            </small>
+          </span>
+          <span class="chip state {% if inv.status == 'draft' or inv.status == 'cancelled' %}neutral{% elif inv.remaining and inv.kind == 'invoice' %}amber{% endif %}">
+            {{ inv.payment_state }}
+          </span>
+          <span class="right">
+            <b class="money {% if inv.status == 'issued' and inv.kind == 'invoice' %}plus{% endif %}">{% if inv.status == 'issued' and inv.kind == 'invoice' %}+{% endif %}{{ inv.gross_cents|eur }}</b>
+            <small class="compact-state">{{ inv.payment_state }}</small>
+          </span>
+          {% icon "chevron-right" %}
+        </a>
+        {% if inv.status == "issued" and inv.kind == "invoice" and inv.remaining %}
+        <details class="quick-pay">
+          <summary>{% icon "check" %}Als bezahlt abhaken</summary>
+          <form method="post" action="{% url 'invoice_pay' inv.pk %}" class="inline-pay">
+            {% csrf_token %}
+            <input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <label>Zahlungsdatum<input type="date" name="day" value="{{ today|date:'Y-m-d' }}" required></label>
+            <label>Konto<select name="account">{% for code, label in accounts %}<option value="{{ code }}" {% if code == business.account %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+            <button class="primary">{% icon "check" %}{{ inv.remaining|eur }} bezahlt</button>
+          </form>
+        </details>
+        {% elif inv.status == "issued" and inv.kind == "invoice" and not inv.remaining %}
+        <details class="quick-pay">
+          <summary>{% icon "refresh-cw" %}Zurücksetzen</summary>
+          <form method="post" action="{% url 'invoice_unpay' inv.pk %}" class="inline-pay">
+            {% csrf_token %}
+            <input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <button class="danger">Zahlung zurücksetzen (wieder offen)</button>
+          </form>
+        </details>
+        {% endif %}
+      </div>
+      {% endwith %}
+    {% else %}
+      {% with e=row.entry %}
+      <div class="inv-row">
+        <a href="{% url 'detail' e.pk %}" class="line entry {% if e.void %}muted{% endif %}">
+          <span class="glyph">{% icon "arrow-down-left" %}</span>
+          <span class="grow">
+            <b>{{ e.title }}{% if e.partner %} · {{ e.partner }}{% endif %}</b>
+            <small>
+              {{ e.day|date:"d.m.Y" }} · {{ e.category_name }}{% if row.kz %} ({{ row.kz }}){% endif %}
+              {% if row.paid_day %} · bezahlt am {{ row.paid_day|date:"d.m.Y" }}{% endif %}
+              {% if row.missing_proof %} · <span class="attention">Nachweis fehlt</span>{% endif %}
+            </small>
+          </span>
+          <span class="chip state {% if e.void %}neutral{% elif e.remaining %}amber{% endif %}">{{ e.state }}</span>
+          <span class="right">
+            <b class="money {% if not e.void %}plus{% endif %}">+{{ e.cents|eur }}</b>
+            <small class="compact-state">{{ e.state }}</small>
+          </span>
+          {% icon "chevron-right" %}
+        </a>
+        {% if not e.void and e.remaining %}
+        <details class="quick-pay">
+          <summary>{% icon "check" %}Als bezahlt abhaken</summary>
+          <form method="post" action="{% url 'entry_pay' e.pk %}" class="inline-pay">
+            {% csrf_token %}
+            <input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <label>Zahlungsdatum<input type="date" name="day" value="{{ today|date:'Y-m-d' }}" required></label>
+            <label>Konto<select name="account">{% for code, label in accounts %}<option value="{{ code }}" {% if code == business.account %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+            <button class="primary">{% icon "check" %}{{ e.remaining|eur }} bezahlt</button>
+          </form>
+        </details>
+        {% elif not e.void and not e.remaining %}
+        <details class="quick-pay">
+          <summary>{% icon "refresh-cw" %}Zurücksetzen</summary>
+          <form method="post" action="{% url 'entry_unpay' e.pk %}" class="inline-pay">
+            {% csrf_token %}
+            <input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <button class="danger">Zahlung zurücksetzen (wieder offen)</button>
+          </form>
+        </details>
+        {% endif %}
+      </div>
+      {% endwith %}
+    {% endif %}
+  {% endfor %}
+</section>
+{% empty %}
+<section class="sheet">
+  <div class="empty start">
+    {% icon "file-text" %}
+    <b>Noch keine Einnahmen in dieser Auswahl</b>
+    <p>Schreibe eine eigene Rechnung mit PDF-Archiv oder erfasse eine manuelle Einnahme.</p>
+    <div class="actions">
+      <a class="btn primary" href="{% url 'invoice_new' %}">{% icon "file-text" %}Neue Rechnung</a>
+      <a class="btn" href="{% url 'new' %}?art=income">{% icon "plus" %}Manuelle Einnahme</a>
+    </div>
+  </div>
+</section>
+{% endfor %}
+{% endblock %}

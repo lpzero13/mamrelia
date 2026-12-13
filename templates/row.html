@@ -1,0 +1,14 @@
+<a href="{% if tag == 'due' %}{% url 'new' %}?copy={{ e.pk }}&amp;monat=1{% else %}{% url 'detail' e.pk %}{% endif %}" class="line entry {% if e.void %}muted{% endif %}">
+  <span class="glyph {% if e.category == 'supplies' %}lilac{% elif e.kind == 'cost' %}warm{% endif %}">
+    {% if e.category == 'supplies' %}{% icon "book-open" %}{% elif e.category == 'rent' %}{% icon "building-2" %}{% elif e.category == 'training' %}{% icon "graduation-cap" %}{% elif e.category == 'course' %}{% icon "leaf" %}{% elif e.income %}{% icon "arrow-down-left" %}{% else %}{% icon "arrow-up-right" %}{% endif %}
+  </span>
+  <span class="grow"><b>{{ e.title }}</b><small>{{ e.partner|default:e.category_name }}{% if e.reference and nav != 'home' %} · {{ e.reference }}{% endif %}<span class="rowday"> · {{ e.day|date:"d.m.Y" }}</span></small></span>
+  <span class="date">{{ e.day|date:"d.m.Y" }}</span>
+  {% if tag == 'due' %}<span class="chip">Prüfen</span>{% else %}<span class="chip state {% if e.void %}neutral{% elif e.remaining %}amber{% endif %}">{{ e.state }}</span>{% endif %}
+  <span class="right">
+    {% if outstanding %}<b class="money">{{ e.remaining|eur }}</b><small>{{ e.get_kind_display }}{% if e.due %} · fällig {{ e.due|date:"d.m.Y" }}{% endif %}</small>
+    {% else %}<b class="money {% if e.income and not e.void %}plus{% endif %}">{% if e.income %}+{% else %}−{% endif %}{{ e.cents|eur }}</b>{% endif %}
+    <small class="compact-state {% if e.remaining and not e.void %}attention{% endif %}">{% if tag == 'due' %}Prüfen{% else %}{{ e.state }}{% endif %}</small>
+  </span>
+  {% if nav != 'home' %}{% icon "chevron-right" %}{% endif %}
+</a>

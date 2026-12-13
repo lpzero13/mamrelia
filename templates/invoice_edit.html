@@ -1,0 +1,191 @@
+{% extends "base.html" %}
+{% block title %}{% if obj %}Entwurf bearbeiten{% else %}Neue Rechnung{% endif %}{% endblock %}
+{% block content %}
+<div class="heading">
+  <div>
+    <h1>{% if obj %}Rechnungsentwurf #{{ obj.pk }}{% else %}Neue Rechnung{% endif %}</h1>
+    <p>In der Live-Vorschau siehst du direkt, wie die fertige Rechnung aussehen wird — noch bevor ein PDF erstellt wird.</p>
+  </div>
+  <div class="actions">
+    <a class="btn" href="{% url 'invoices' %}">{% icon "arrow-left" %}Alle Rechnungen</a>
+  </div>
+</div>
+
+{% if profile.vat_status == "unknown" %}
+<div class="alert warning">
+  {% icon "circle-alert" %}
+  <span>Umsatzsteuerstatus ist noch ungeklärt. Du kannst einen Entwurf speichern, aber erst nach Festlegung im <a class="link" href="{% url 'prefs' %}#steuerprofil">Steuerprofil</a> ausstellen.</span>
+</div>
+{% endif %}
+
+{% if line_error %}<div class="alert error">{% icon "circle-alert" %}<span>{{ line_error }}</span></div>{% endif %}
+
+<div class="invoice-workspace">
+<form method="post" class="stack" id="invoice-form" data-vat-standard="{% if profile.vat_status == 'standard' %}1{% else %}0{% endif %}">
+  {% csrf_token %}
+  <section class="sheet stack">
+    <h2>Leistende(r) / Absender</h2>
+    <div class="fields">
+      <div><label for="id_sender_business_name">Betrieb / Name auf Rechnung</label><input id="id_sender_business_name" name="sender_business_name" value="{{ sender_preview.business_name }}" maxlength="90" required></div>
+      <div><label for="id_sender_owner">Leistende(r) / Inhaber(in)</label><input id="id_sender_owner" name="sender_owner" value="{{ sender_preview.owner }}" maxlength="100" placeholder="Vor- und Nachname"></div>
+    </div>
+    <details>
+      <summary>Adresse, Steuernummer &amp; Bankverbindung des Leistenden anpassen</summary>
+      <div class="fields">
+        <div><label for="id_sender_street">Straße &amp; Hausnummer</label><input id="id_sender_street" name="sender_street" value="{{ sender_preview.street }}" maxlength="120"></div>
+        <div><label for="id_sender_postal_code">PLZ</label><input id="id_sender_postal_code" name="sender_postal_code" value="{{ sender_preview.postal_code }}" maxlength="16"></div>
+        <div><label for="id_sender_city">Ort</label><input id="id_sender_city" name="sender_city" value="{{ sender_preview.city }}" maxlength="80"></div>
+        <div><label for="id_sender_tax_number">Steuernummer / USt-IdNr.</label><input id="id_sender_tax_number" name="sender_tax_number" value="{{ sender_preview.tax_number }}" maxlength="60"></div>
+        <div><label for="id_sender_email">E-Mail</label><input id="id_sender_email" name="sender_email" value="{{ sender_preview.email }}" maxlength="120"></div>
+        <div><label for="id_sender_phone">Telefon</label><input id="id_sender_phone" name="sender_phone" value="{{ sender_preview.phone }}" maxlength="40"></div>
+        <div><label for="id_sender_bank_name">Bankname</label><input id="id_sender_bank_name" name="sender_bank_name" value="{{ sender_preview.bank_name }}" maxlength="100"></div>
+        <div><label for="id_sender_iban">IBAN</label><input id="id_sender_iban" name="sender_iban" value="{{ sender_preview.iban }}" maxlength="42"></div>
+        <div><label for="id_sender_bic">BIC</label><input id="id_sender_bic" name="sender_bic" value="{{ sender_preview.bic }}" maxlength="20"></div>
+      </div>
+      {% if user.is_staff %}
+      <label class="check"><input type="checkbox" name="save_sender_default" value="1"><span>Geänderte Absenderdaten auch als neuen Standard im Steuerprofil speichern</span></label>
+      {% endif %}
+    </details>
+  </section>
+
+  <section class="sheet stack">
+    <h2>Empfänger &amp; Daten</h2>
+    <div id="credit-note-banner" class="alert warning" hidden>
+      {% icon "circle-alert" %}
+      <span>Für diesen Partner ist „Gutschrift durch Partner / Studio“ hinterlegt. Bitte Doppelabrechnung vermeiden!</span>
+    </div>
+    <div class="fields">
+      <div>{{ form.customer.as_field_group }}</div>
+      <div>{{ form.recipient_name.as_field_group }}</div>
+      <div class="span-2">{{ form.recipient_address.as_field_group }}</div>
+      <div>{{ form.issue_day.as_field_group }}</div>
+      <div>{{ form.due_day.as_field_group }}</div>
+      <div>{{ form.service_day.as_field_group }}</div>
+      <div>{{ form.service_end.as_field_group }}</div>
+    </div>
+  </section>
+
+  <section class="sheet stack">
+    <div class="between">
+      <h2>Leistungspositionen</h2>
+      {% if services_data %}
+      <div class="actions">
+        <select id="service-picker" aria-label="Leistung aus Stamm hinzufügen">
+          <option value="">+ Aus Leistungsstamm übernehmen …</option>
+          {% for s in services_data %}
+          <option value="{{ forloop.counter0 }}">{{ s.title }} ({{ s.price }} € / {{ s.unit }})</option>
+          {% endfor %}
+        </select>
+      </div>
+      {% endif %}
+    </div>
+
+    <div id="invoice-lines" class="stack">
+      {% for ln in lines %}
+      <div class="inv-line">
+        <div class="inv-line-grid">
+          <label>Bezeichnung<input name="line_title" value="{{ ln.title }}" placeholder="z. B. Pilates Gruppenkurs" maxlength="140" required></label>
+          <label>Menge<input name="line_qty" value="{{ ln.qty }}" inputmode="decimal" placeholder="1"></label>
+          <label>Einheit<input name="line_unit" value="{{ ln.unit }}" maxlength="24" placeholder="Stunde"></label>
+          <label>Einzelpreis €<input name="line_price" value="{{ ln.price }}" inputmode="decimal" placeholder="0,00" required></label>
+          {% if profile.vat_status == "standard" %}
+          <label>USt<select name="line_vat"><option value="19" {% if ln.vat == 19 %}selected{% endif %}>19 %</option><option value="7" {% if ln.vat == 7 %}selected{% endif %}>7 %</option><option value="0" {% if ln.vat == 0 %}selected{% endif %}>0 %</option></select></label>
+          {% else %}
+          <input type="hidden" name="line_vat" value="0">
+          {% endif %}
+          <button type="button" class="icon remove-line" title="Position entfernen" aria-label="Position entfernen">{% icon "x" %}</button>
+        </div>
+        <input name="line_desc" value="{{ ln.desc }}" placeholder="Optionale Zusatzbeschreibung (z. B. Termine, Kursort)" maxlength="400">
+      </div>
+      {% endfor %}
+    </div>
+
+    <div class="between">
+      <button type="button" id="add-line">{% icon "plus" %}Weitere Position</button>
+      <div class="right">
+        <small>{% if profile.vat_status == "standard" %}Voraussichtliche Summe (brutto){% else %}Voraussichtlicher Rechnungsbetrag{% endif %}</small>
+        <strong id="invoice-live-total" class="money">0,00 €</strong>
+      </div>
+    </div>
+  </section>
+
+  <section class="sheet stack">
+    <details>
+      <summary>Texte & Steuerhinweis anpassen</summary>
+      <div class="fields single">
+        <div>{{ form.vat_note.as_field_group }}</div>
+        <div>{{ form.intro_text.as_field_group }}</div>
+        <div>{{ form.outro_text.as_field_group }}</div>
+      </div>
+    </details>
+    <div class="actions">
+      <button type="submit" name="submit_action" value="draft">Als Entwurf speichern</button>
+      {% if profile.vat_status != "unknown" %}
+      <button type="submit" name="submit_action" value="issue" class="primary">{% icon "file-text" %}Ausstellen & PDF erzeugen</button>
+      {% endif %}
+    </div>
+  </section>
+</form>
+
+<aside class="sheet preview-panel" aria-label="Live-Rechnungsvorschau">
+  <div class="between preview-bar">
+    <h2>{% icon "eye" %}Live-Vorschau</h2>
+    <span class="chip neutral">Vorabansicht</span>
+  </div>
+  <div class="paper" id="invoice-preview">
+    <div class="paper-head">
+      <div>
+        <div class="paper-brand" id="pv-brand">{{ sender_preview.business_name }}</div>
+        <div class="paper-sub" id="pv-owner">{{ sender_preview.owner }}</div>
+      </div>
+      <div class="paper-sender" id="pv-sender-lines"></div>
+    </div>
+    <div class="paper-return" id="pv-return"></div>
+    <div class="paper-meta-row">
+      <div class="paper-recipient">
+        <b id="pv-recipient">Empfänger …</b>
+        <div id="pv-address"></div>
+      </div>
+      <div class="paper-meta">
+        <div><span>Rechnungsnr.</span><b>{{ sender_preview.next_number }}</b></div>
+        <div><span>Datum</span><span id="pv-issue">—</span></div>
+        <div id="pv-service-row"><span>Leistung</span><span id="pv-service">—</span></div>
+        <div id="pv-due-row"><span>Zahlbar bis</span><span id="pv-due">—</span></div>
+        <div id="pv-taxnum-row"><span>Steuernr.</span><span id="pv-taxnum">{{ sender_preview.tax_number }}</span></div>
+      </div>
+    </div>
+    <div class="paper-title">Rechnung {{ sender_preview.next_number }}</div>
+    <p class="paper-text" id="pv-intro"></p>
+    <table class="paper-table">
+      <thead>
+        <tr>
+          <th>Pos.</th>
+          <th>Leistung</th>
+          <th class="right">Menge</th>
+          <th class="right">Einzel</th>
+          {% if profile.vat_status == "standard" %}<th class="right">USt</th>{% endif %}
+          <th class="right">Betrag</th>
+        </tr>
+      </thead>
+      <tbody id="pv-lines"></tbody>
+    </table>
+    <div class="paper-totals">
+      {% if profile.vat_status == "standard" %}
+      <div><span>Nettobetrag</span><span id="pv-net">0,00 €</span></div>
+      <div><span>Umsatzsteuer</span><span id="pv-vat">0,00 €</span></div>
+      {% endif %}
+      <div class="paper-grand"><span>Rechnungsbetrag</span><span id="pv-gross">0,00 €</span></div>
+    </div>
+    <p class="paper-vatnote" id="pv-vatnote"></p>
+    <p class="paper-text" id="pv-outro"></p>
+    <div class="paper-bank" id="pv-bank-box">
+      <b>Bankverbindung</b>
+      <div id="pv-bank"></div>
+    </div>
+  </div>
+</aside>
+</div>
+
+{{ customers_data|json_script:"customers-data" }}
+{{ services_data|json_script:"services-data" }}
+{% endblock %}

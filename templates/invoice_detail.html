@@ -1,0 +1,172 @@
+{% extends "base.html" %}
+{% block title %}{{ inv.display_title }}{% endblock %}
+{% block content %}
+<div class="heading">
+  <div>
+    <h1>{{ inv.display_title }}</h1>
+    <p>{{ inv.recipient_name }} · {{ inv.issue_day|date:"d.m.Y" }} · {{ inv.payment_state }}</p>
+  </div>
+  <div class="actions">
+    <a class="btn" href="{% url 'invoices' %}">{% icon "arrow-left" %}Alle Rechnungen</a>
+    {% if inv.status == "draft" %}
+      <a class="btn" href="{% url 'invoice_edit' inv.pk %}">{% icon "pencil" %}Bearbeiten</a>
+      <a class="btn" href="{% url 'invoice_pdf' inv.pk %}" target="_blank">{% icon "eye" %}PDF-Vorschau</a>
+      {% if profile.vat_status != "unknown" %}
+      <form method="post" action="{% url 'invoice_issue' inv.pk %}">
+        {% csrf_token %}
+        <button class="primary">{% icon "shield-check" %}Ausstellen &amp; PDF archivieren</button>
+      </form>
+      {% endif %}
+      <form method="post" action="{% url 'invoice_delete_draft' inv.pk %}">
+        {% csrf_token %}
+        <button class="danger">{% icon "x" %}Entwurf löschen</button>
+      </form>
+    {% else %}
+      <a class="btn primary" href="{% url 'invoice_pdf' inv.pk %}?download=1">{% icon "download" %}PDF herunterladen</a>
+      <a class="btn" href="{% url 'invoice_pdf' inv.pk %}" target="_blank">{% icon "eye" %}PDF ansehen</a>
+      {% if inv.entry_id %}
+      <a class="btn" href="{% url 'detail' inv.entry_id %}">{% icon "receipt-text" %}Zum Vorgang #{{ inv.entry_id }}</a>
+      {% endif %}
+    {% endif %}
+  </div>
+</div>
+
+{% if inv.status == "draft" and profile.vat_status == "unknown" %}
+<a href="{% url 'prefs' %}#steuerprofil" class="alert warning">
+  {% icon "circle-alert" %}
+  <span>Zum Ausstellen bitte zuerst den Umsatzsteuerstatus im Steuerprofil festlegen.</span>
+  {% icon "arrow-right" %}
+</a>
+{% endif %}
+
+{% if inv.cancels_id %}
+<div class="alert">
+  {% icon "circle-alert" %}
+  <span>Diese Stornorechnung bezieht sich auf <a class="link" href="{% url 'invoice_detail' inv.cancels_id %}">{{ inv.cancels.display_title }}</a>. Grund: {{ inv.cancel_reason }}</span>
+</div>
+{% endif %}
+
+{% for corr in inv.corrections.all %}
+<div class="alert warning">
+  {% icon "circle-alert" %}
+  <span>Storniert durch <a class="link" href="{% url 'invoice_detail' corr.pk %}">{{ corr.display_title }}</a> ({{ corr.cancel_reason }}).</span>
+</div>
+{% endfor %}
+
+<div class="columns">
+  <div class="stack">
+    <section class="sheet">
+      <div class="between">
+        <h2>Positionen</h2>
+        <strong class="money">{{ inv.gross_cents|eur }}</strong>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Pos.</th>
+              <th>Leistung</th>
+              <th class="right">Menge</th>
+              <th class="right">Einzelpreis</th>
+              {% if inv.vat_status == "standard" or inv.vat_cents %}<th class="right">USt</th>{% endif %}
+              <th class="right">Betrag</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for ln in inv.lines.all %}
+            <tr>
+              <td>{{ ln.position }}</td>
+              <td><b>{{ ln.title }}</b>{% if ln.description %}<small>{{ ln.description }}</small>{% endif %}</td>
+              <td class="right">{{ ln.quantity_display }} {{ ln.unit }}</td>
+              <td class="right money">{{ ln.unit_cents|eur }}</td>
+              {% if inv.vat_status == "standard" or inv.vat_cents %}<td class="right">{{ ln.vat_rate }} %</td>{% endif %}
+              <td class="right money"><b>{% if inv.vat_status == "standard" or inv.vat_cents %}{{ ln.net_cents|eur }}{% else %}{{ ln.gross_cents|eur }}{% endif %}</b></td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <dl>
+        {% if inv.vat_status == "standard" or inv.vat_cents %}
+        <dt>Nettobetrag</dt><dd class="money">{{ inv.net_cents|eur }}</dd>
+        <dt>Umsatzsteuer</dt><dd class="money">{{ inv.vat_cents|eur }}</dd>
+        {% endif %}
+        <dt><b>Gesamtbetrag</b></dt><dd class="money"><b>{{ inv.gross_cents|eur }}</b></dd>
+      </dl>
+      {% if inv.vat_note %}<p class="hint">{{ inv.vat_note }}</p>{% endif %}
+    </section>
+
+    <section class="sheet">
+      <h2>Rechnungsdaten</h2>
+      <dl>
+        <dt>Empfänger</dt><dd>{{ inv.recipient_name }}{% if inv.recipient_address %}
+{{ inv.recipient_address }}{% endif %}</dd>
+        <dt>Rechnungsdatum</dt><dd>{{ inv.issue_day|date:"d.m.Y" }}</dd>
+        {% if inv.service_day %}<dt>Leistungsdatum</dt><dd>{{ inv.service_day|date:"d.m.Y" }}{% if inv.service_end and inv.service_end != inv.service_day %} – {{ inv.service_end|date:"d.m.Y" }}{% endif %}</dd>{% endif %}
+        {% if inv.due_day %}<dt>Fälligkeit</dt><dd>{{ inv.due_day|date:"d.m.Y" }}</dd>{% endif %}
+        <dt>Steuerstatus</dt><dd>{{ inv.get_vat_status_display }}</dd>
+        {% if inv.pdf_document %}<dt>Archiviertes PDF</dt><dd>{{ inv.pdf_document.name }}<small>SHA-256: {{ inv.pdf_document.digest|slice:":16" }}…</small></dd>{% endif %}
+      </dl>
+    </section>
+  </div>
+
+  <div class="stack">
+    {% if inv.status == "issued" and inv.kind == "invoice" %}
+    <section class="sheet stack">
+      <div class="between">
+        <h2>Zahlungseingang</h2>
+        <span class="chip {% if inv.remaining %}amber{% endif %}">{{ inv.payment_state }}</span>
+      </div>
+      {% if inv.entry %}
+        {% for p in inv.entry.payments.all %}
+        <div class="payment {% if p.void %}muted{% endif %}">
+          <div class="between">
+            <span>{{ p.day|date:"d.m.Y" }} · {{ p.get_account_display }}{% if p.void %} · Zurückgesetzt{% endif %}</span>
+            <b class="money">{{ p.cents|eur }}</b>
+          </div>
+          <div class="between">
+            <small>{% if p.void %}Nicht mehr gewinnwirksam{% else %}Steuerlich wirksam im Zahlungsjahr {{ p.day.year }}{% endif %}</small>
+            {% if not p.void %}
+            <form method="post" action="{% url 'invoice_unpay' inv.pk %}">
+              {% csrf_token %}
+              <input type="hidden" name="payment" value="{{ p.pk }}">
+              <button class="btn-subtle danger">Auf offen zurücksetzen</button>
+            </form>
+            {% endif %}
+          </div>
+        </div>
+        {% empty %}
+        <p>Noch kein Zahlungseingang erfasst. Diese Rechnung erhöht den Gewinn erst, sobald die Zahlung eingegangen ist.</p>
+        {% endfor %}
+      {% endif %}
+
+      {% if pay_form %}
+      <form method="post" action="{% url 'invoice_pay' inv.pk %}" class="stack">
+        {% csrf_token %}
+        {{ pay_form.key }}{{ pay_form.revision }}
+        <div class="fields">
+          <div>{{ pay_form.day.as_field_group }}</div>
+          <div>{{ pay_form.amount.as_field_group }}</div>
+          <div>{{ pay_form.account.as_field_group }}</div>
+        </div>
+        <p class="hint">Das Zahlungsdatum bestimmt das EÜR-Steuerjahr (z. B. Zahlung im Januar 2027 zählt zu 2027).</p>
+        <button class="primary wide">{% icon "check" %}Als bezahlt markieren</button>
+      </form>
+      {% endif %}
+    </section>
+    {% endif %}
+
+    {% if inv.status == "issued" and inv.kind == "invoice" and user.is_staff %}
+    <details class="sheet">
+      <summary>Stornorechnung erstellen</summary>
+      <form method="post" action="{% url 'invoice_cancel' inv.pk %}" class="stack">
+        {% csrf_token %}
+        <p class="hint">Die Originalrechnung bleibt unverändert im Archiv. Es wird eine eigene, fortlaufend nummerierte Stornorechnung als PDF erzeugt.</p>
+        <label>Grund der Stornierung<input name="reason" maxlength="300" required placeholder="z. B. Kurs abgesagt / falscher Empfänger"></label>
+        <button class="danger">Stornorechnung erzeugen</button>
+      </form>
+    </details>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

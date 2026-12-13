@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block title %}Ausgaben{% endblock %}
+{% block content %}
+<div class="heading">
+  <div>
+    <h1>Ausgaben</h1>
+    <p>Bezahlt: <b class="money">{{ paid_sum|eur }}</b> · Offen: <b class="money">{{ open_sum|eur }}</b> ({{ open_count }}) · {{ missing_count }} ohne Nachweis</p>
+  </div>
+  <div class="actions">
+    <a class="btn" href="{% url 'assets' %}">{% icon "building-2" %}Anlagen &amp; AfA</a>
+    <a class="btn primary" href="{% url 'new' %}">{% icon "plus" %}Neue Ausgabe</a>
+  </div>
+</div>
+
+<div class="filter-bar">
+  <div class="tabs">
+    <a class="tab {% if status_filter == 'all' %}active{% endif %}" href="?{% if selected_year %}jahr={{ selected_year }}&amp;{% endif %}{% if cat_filter != 'all' %}kat={{ cat_filter }}&amp;{% endif %}status=all">Alle</a>
+    <a class="tab {% if status_filter == 'open' %}active{% endif %}" href="?{% if selected_year %}jahr={{ selected_year }}&amp;{% endif %}{% if cat_filter != 'all' %}kat={{ cat_filter }}&amp;{% endif %}status=open">Offen ({{ open_count }})</a>
+    <a class="tab {% if status_filter == 'paid' %}active{% endif %}" href="?{% if selected_year %}jahr={{ selected_year }}&amp;{% endif %}{% if cat_filter != 'all' %}kat={{ cat_filter }}&amp;{% endif %}status=paid">Bezahlt</a>
+    <a class="tab {% if status_filter == 'missing' %}active{% endif %}" href="?{% if selected_year %}jahr={{ selected_year }}&amp;{% endif %}{% if cat_filter != 'all' %}kat={{ cat_filter }}&amp;{% endif %}status=missing">Ohne Nachweis ({{ missing_count }})</a>
+    <a class="tab {% if status_filter == 'cancelled' %}active{% endif %}" href="?{% if selected_year %}jahr={{ selected_year }}&amp;{% endif %}{% if cat_filter != 'all' %}kat={{ cat_filter }}&amp;{% endif %}status=cancelled">Storniert</a>
+  </div>
+  <form method="get" class="actions">
+    <input type="hidden" name="status" value="{{ status_filter }}">
+    <select name="kat" aria-label="Kategorie filtern" class="auto-submit">
+      <option value="all" {% if cat_filter == "all" %}selected{% endif %}>Alle Kategorien</option>
+      {% for code, label in used_cats %}<option value="{{ code }}" {% if cat_filter == code %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+    <select name="jahr" aria-label="Jahr filtern" class="auto-submit">
+      <option value="all" {% if not selected_year %}selected{% endif %}>Alle Jahre</option>
+      {% for y in years %}<option value="{{ y }}" {% if selected_year == y %}selected{% endif %}>{{ y }}</option>{% endfor %}
+    </select>
+    <noscript><button>Filtern</button></noscript>
+  </form>
+</div>
+
+{% for g in month_groups %}
+<section class="sheet month-block">
+  <div class="month-head">
+    <h2>{{ g.label }} <span class="chip neutral">{{ g.count }}</span></h2>
+    <div class="month-sums">
+      <span>Bezahlt <b class="money">{{ g.paid_sum|eur }}</b></span>
+      {% if g.open_sum %}<span>Offen <b class="money attention">{{ g.open_sum|eur }}</b></span>{% endif %}
+    </div>
+  </div>
+  {% for row in g.rows %}
+    {% with e=row.entry %}
+    <div class="inv-row">
+      <a href="{% url 'detail' e.pk %}" class="line entry {% if e.void %}muted{% endif %}">
+        <span class="glyph {% if e.category == 'supplies' %}lilac{% else %}warm{% endif %}">
+          {% if e.category == 'supplies' %}{% icon "book-open" %}{% elif e.category == 'rent' %}{% icon "building-2" %}{% elif e.category == 'training' %}{% icon "graduation-cap" %}{% else %}{% icon "arrow-up-right" %}{% endif %}
+        </span>
+        <span class="grow">
+          <b>{{ e.title }}{% if e.partner %} · {{ e.partner }}{% endif %}</b>
+          <small>
+            {{ e.day|date:"d.m.Y" }} · {{ e.category_name }}{% if row.kz %} ({{ row.kz }}){% endif %}
+            {% if e.percent != 100 %} · {{ e.percent }} % betrieblich{% endif %}
+            {% if row.paid_day %} · bezahlt am {{ row.paid_day|date:"d.m.Y" }}{% endif %}
+            {% if row.missing_proof %} · <span class="attention">Nachweis fehlt</span>{% endif %}
+          </small>
+        </span>
+        <span class="chip state {% if e.void %}neutral{% elif e.remaining %}amber{% endif %}">{{ e.state }}</span>
+        <span class="right">
+          <b class="money">−{{ e.cents|eur }}</b>
+          <small class="compact-state">{{ e.state }}</small>
+        </span>
+        {% icon "chevron-right" %}
+      </a>
+      {% if not e.void and e.remaining %}
+      <details class="quick-pay">
+        <summary>{% icon "check" %}Als bezahlt abhaken</summary>
+        <form method="post" action="{% url 'entry_pay' e.pk %}" class="inline-pay">
+          {% csrf_token %}
+          <input type="hidden" name="next" value="{{ request.get_full_path }}">
+          <label>Zahlungsdatum<input type="date" name="day" value="{{ today|date:'Y-m-d' }}" required></label>
+          <label>Konto<select name="account">{% for code, label in accounts %}<option value="{{ code }}" {% if code == business.account %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+          <button class="primary">{% icon "check" %}{{ e.remaining|eur }} bezahlt</button>
+        </form>
+      </details>
+      {% elif not e.void and not e.remaining %}
+      <details class="quick-pay">
+        <summary>{% icon "refresh-cw" %}Zurücksetzen</summary>
+        <form method="post" action="{% url 'entry_unpay' e.pk %}" class="inline-pay">
+          {% csrf_token %}
+          <input type="hidden" name="next" value="{{ request.get_full_path }}">
+          <button class="danger">Zahlung zurücksetzen (wieder offen)</button>
+        </form>
+      </details>
+      {% endif %}
+    </div>
+    {% endwith %}
+  {% endfor %}
+</section>
+{% empty %}
+<section class="sheet">
+  <div class="empty start">
+    {% icon "receipt-text" %}
+    <b>Noch keine Ausgaben in dieser Auswahl</b>
+    <p>Erfasse betriebliche Ausgaben direkt manuell oder mit Belegfoto — sie erscheinen hier sauber nach Monaten gruppiert.</p>
+    <div class="actions">
+      <a class="btn primary" href="{% url 'new' %}">{% icon "plus" %}Erste Ausgabe erfassen</a>
+    </div>
+  </div>
+</section>
+{% endfor %}
+{% endblock %}

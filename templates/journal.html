@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}{% if outstanding %}Offene Posten{% else %}Belege{% endif %}{% endblock %}
+{% block content %}
+<div class="heading">
+<div><h1>{% if outstanding %}Offene Posten{% elif tag == "due" %}Fällige Vorlagen{% elif tag == "templates" %}Monatliche Vorlagen{% elif tag == "inbox" %}Belegeingang{% elif "missing" in tag %}Fehlende Nachweise{% else %}Belege & Vorgänge{% endif %}</h1>
+<p>{% if tag == "due" %}Für {{ today|date:"F Y" }} prüfen und einzeln bestätigen.{% elif outstanding %}Offen am {{ today|date:"j. F Y" }} · Summen der angezeigten Posten{% elif "missing" in tag %}Ohne Datei oder Begründung · alle Jahre{% elif tag == "templates" %}<a class="link" href="?filter=due">Fällige Vorlagen prüfen {% icon "arrow-right" %}</a>{% else %}Alle Jahre · {{ items|length }} Vorgänge · {{ pending|length }} im Eingang{% endif %}</p></div>
+{% include "actions.html" %}</div>
+{% if outstanding %}<div class="duo"><div class="sheet"><p>Noch zu erhalten</p><h2 class="money">{{ incoming|eur }}</h2></div><div class="sheet"><p>Noch zu zahlen</p><h2 class="money">{{ outgoing|eur }}</h2></div></div>{% endif %}
+<section class="sheet"><form method="get" class="search"><input type="search" aria-label="Suche" name="q" value="{{ q }}" placeholder="Name, Nummer, Betrag oder Beleg…" maxlength="120">
+{% if not outstanding %}<select name="filter" aria-label="Auswahl">
+<option value="all">Alle Vorgänge</option><option value="inbox" {% if tag == "inbox" %}selected{% endif %}>Belegeingang</option>
+<option value="missing" {% if tag == "missing" %}selected{% endif %}>Ohne Nachweis</option><option value="missing_cost" {% if tag == "missing_cost" %}selected{% endif %}>Ohne Nachweis · Ausgaben</option>
+<option value="missing_income" {% if tag == "missing_income" %}selected{% endif %}>Ohne Nachweis · Einnahmen</option>
+<option value="missing_new" {% if tag == "missing_new" %}selected{% endif %}>Noch nie nachgewiesen</option>
+<option value="missing_removed" {% if tag == "missing_removed" %}selected{% endif %}>Nachweis entfernt oder gelöst</option>
+<option value="missing_private" {% if tag == "missing_private" %}selected{% endif %}>Ohne Nachweis · Privat</option>
+<option value="due" {% if tag == "due" %}selected{% endif %}>Fällige Vorlagen</option>
+<option value="templates" {% if tag == "templates" %}selected{% endif %}>Monatliche Vorlagen</option>
+<option value="income" {% if tag == "income" %}selected{% endif %}>Einnahmen</option><option value="cost" {% if tag == "cost" %}selected{% endif %}>Ausgaben</option></select>{% endif %}
+<button class="primary">{% icon "search" %}Suchen</button>{% if q or tag != "all" %}<a class="link" href="{{ request.path }}">Zurücksetzen</a>{% endif %}</form>
+{% for d in pending %}{% include "docrow.html" %}{% endfor %}
+{% for e in items %}{% include "row.html" %}{% endfor %}
+{% if not items and not pending %}<div class="empty">{% icon "inbox" %}{% if q %}Keine Treffer für „{{ q }}“.{% elif tag == "due" %}Für diesen Monat steht keine Vorlage aus.{% elif tag == "inbox" %}Der Belegeingang ist leer.{% elif "missing" in tag %}Keine fehlenden Nachweise in dieser Auswahl.{% elif outstanding %}Keine offenen Posten.{% else %}Keine passenden Einträge.{% endif %}</div>{% endif %}</section>
+{% endblock %}

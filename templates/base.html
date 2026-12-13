@@ -1,0 +1,86 @@
+{% load static %}<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Buchhaltung{% endblock %} · Mamrelia{% if demo %} Demo{% endif %}</title>
+  <link rel="icon" href="{% static 'mark.svg' %}">
+  <link rel="preload" href="{% static 'fonts/dm-sans-latin-wght-normal.woff2' %}" as="font" type="font/woff2" crossorigin>
+  <script src="{% static 'appearance.js' %}"></script>
+  <link rel="stylesheet" href="{% static 'app.css' %}">
+  <script src="{% static 'app.js' %}" defer></script>
+</head>
+<body {% if user.is_authenticated %}class="workspace"{% endif %}>
+<a href="#inhalt" class="skip">Zum Inhalt</a>
+{% if user.is_authenticated %}
+<aside class="sidebar">
+  <a class="brand" href="/"><img src="{% static 'mark.svg' %}" alt="">Mamrelia</a>
+  <nav aria-label="Hauptnavigation">
+    <span class="group">Arbeitsbereich</span>
+    <a href="/" {% if nav == "home" %}aria-current="page"{% endif %}>{% icon "layout-dashboard" %}Übersicht</a>
+    <a href="{% url 'invoices' %}" {% if nav == "invoices" %}aria-current="page"{% endif %}>{% icon "arrow-down-left" %}Einnahmen</a>
+    <a href="{% url 'expenses' %}" {% if nav == "expenses" %}aria-current="page"{% endif %}>{% icon "arrow-up-right" %}Ausgaben</a>
+    <a class="secondary-link" href="{% url 'open' %}" {% if nav == "open" %}aria-current="page"{% endif %}>{% icon "clock" %}Offen<span class="long">e Posten</span></a>
+    <a href="{% url 'year' %}" {% if nav == "year" %}aria-current="page"{% endif %}>{% icon "chart-column" %}EÜR<span class="long"> & Jahr</span></a>
+    {% if user.is_staff %}<a class="secondary-link" href="{% url 'tax_forecast' %}" {% if nav == "tax_forecast" %}aria-current="page"{% endif %}>{% icon "trending-up" %}Steuerprognose</a>{% endif %}
+    <span class="group">Organisation</span>
+    <a class="secondary-link" href="{% url 'journal' %}" {% if nav == "journal" %}aria-current="page"{% endif %}>{% icon "receipt-text" %}Alle Belege</a>
+    <a class="secondary-link" href="{% url 'assets' %}" {% if nav == "assets" %}aria-current="page"{% endif %}>{% icon "building-2" %}Anlagen<span class="long"> & AfA</span></a>
+    <a class="secondary-link templates-link" href="{% url 'journal' %}?filter=templates" {% if nav == "templates" %}aria-current="page"{% endif %}>{% icon "repeat-2" %}Vorlagen</a>
+    <a href="{% url 'prefs' %}" {% if nav == "prefs" %}aria-current="page"{% endif %}>{% icon "settings-2" %}<span class="long">Einstellungen</span><span class="short">Profil</span></a>
+  </nav>
+  <div class="sidefoot">
+    {% if demo %}<div class="sample"><b>{% icon "layers" %}Demomodus</b><small>Zum Ausprobieren. Bitte nur Beispieldaten verwenden.</small></div>{% endif %}
+    <div class="account"><a href="{% url 'prefs' %}"><span class="avatar">{{ user.username|first|upper }}</span><span class="grow"><b>{{ user.username }}</b><small>{% if user.is_staff %}Verwaltung{% else %}Buchhaltung{% endif %}</small></span></a>
+    {% if not demo %}<form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="icon" aria-label="Abmelden" title="Abmelden">{% icon "log-out" %}</button></form>{% endif %}</div>
+  </div>
+</aside>
+{% endif %}
+<div class="surface">
+<header class="wrap top">
+  <a class="brand" href="/"><img src="{% static 'mark.svg' %}" alt="">Mamrelia{% if demo %}<span class="chip amber" title="Nur Beispieldaten verwenden">Demo</span>{% endif %}</a>
+  {% if user.is_authenticated %}
+  <button type="button" class="finder" id="find" aria-label="Schnellsuche öffnen" aria-haspopup="dialog">{% icon "search" %}<span>Belege durchsuchen …</span><kbd>Strg K</kbd></button>
+  {% endif %}
+  <div class="utilities">
+    {% if user.is_authenticated %}
+    <span class="local">{% icon "lock-keyhole" %}Lokaler Betrieb</span>
+    <button type="button" class="icon" title="Beträge ein- oder ausblenden" aria-label="Beträge ein- oder ausblenden" id="privacy">{% icon "eye" %}{% icon "eye-off" %}</button>
+    {% endif %}
+    <button type="button" class="icon" title="Farbmodus wechseln" aria-label="Farbmodus wechseln" id="mode">{% icon "moon" %}{% icon "sun" %}</button>
+  </div>
+</header>
+<main id="inhalt" tabindex="-1" class="wrap">
+{% if demo %}<small class="mobile-demo">Demomodus · Bitte nur Beispieldaten verwenden.</small>{% endif %}
+{% for message in messages %}<div class="alert {{ message.tags }}" role="status">{% if message.tags == "success" %}{% icon "circle-check" %}{% else %}{% icon "circle-alert" %}{% endif %}<span>{{ message }}</span></div>{% endfor %}
+{% block content %}{% endblock %}
+</main>
+{% if user.is_authenticated %}
+<dialog id="palette" aria-label="Schnellsuche" data-source="{% url 'quick_search' %}" data-token="{{ csrf_token }}">
+  <form method="get" action="{% url 'journal' %}" class="quicksearch">
+    {% icon "search" %}<input autofocus type="search" name="q" aria-label="Suchbegriff" maxlength="120" placeholder="Name, Nummer oder Betrag …">
+    <button class="icon" aria-label="Suchen">{% icon "arrow-right" %}</button>
+    <button type="button" id="close" class="icon" aria-label="Schließen">{% icon "x" %}</button>
+  </form>
+  <div id="results" class="shortcuts" hidden>
+    <span id="matches" class="group" role="status"></span>
+    <div id="suggestions"></div>
+    <button class="wide" type="button" id="all-results">Alle Treffer anzeigen {% icon "arrow-right" %}</button>
+  </div>
+  <div class="shortcuts" id="shortcuts">
+    <span class="group">Schnellzugriff</span>
+    <a href="{% url 'invoice_new' %}">{% icon "file-text" %}Neue Rechnung schreiben</a>
+    <a href="{% url 'invoices' %}">{% icon "arrow-down-left" %}Einnahmen &amp; Rechnungen</a>
+    <a href="{% url 'expenses' %}">{% icon "arrow-up-right" %}Ausgaben nach Monaten</a>
+    <a href="{% url 'new' %}">{% icon "plus" %}Beleg manuell erfassen</a>
+    <a href="{% url 'upload' %}">{% icon "scan-line" %}Nur Datei hochladen</a>
+    <a href="{% url 'open' %}">{% icon "clock" %}Offene Posten</a>
+    <a href="{% url 'assets' %}">{% icon "building-2" %}Anlagen & AfA</a>
+    {% if user.is_staff %}<a href="{% url 'tax_forecast' %}">{% icon "trending-up" %}Einkommensteuer-Prognose</a>{% endif %}
+    <a href="{% url 'journal' %}?filter=missing">{% icon "file-text" %}Fehlende Nachweise</a>
+    <a href="{% url 'journal' %}?filter=templates">{% icon "repeat-2" %}Monatliche Vorlagen</a>
+    {% if user.is_staff %}<a href="{% url 'prefs' %}#backup">{% icon "shield-check" %}Datensicherung</a>{% endif %}
+  </div>
+</dialog>
+{% endif %}
+</div>
+</body></html>

@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}{% if obj %}Vorgang korrigieren{% else %}Beleg erfassen{% endif %}{% endblock %}
+{% block content %}
+<div class="{% if not doc %}narrow{% endif %}">
+<div class="heading">
+  <div><h1>{% if obj %}Vorgang korrigieren{% elif monthly %}Monatsvorlage prüfen{% else %}Beleg erfassen{% endif %}</h1></div>
+</div>
+{% if not obj and not doc and not monthly %}
+<div class="tabs">
+  <a class="tab active" href="{% url 'new' %}">{% icon "pencil" %}Manuell erfassen</a>
+  <a class="tab" href="{% url 'upload' %}">{% icon "scan-line" %}Nur Datei schnell ablegen</a>
+</div>
+{% endif %}
+{% if doc %}<div class="duo">{% include "document.html" %}{% endif %}
+<form method="post" enctype="multipart/form-data" class="sheet stack" id="entry">{% csrf_token %}{{ form.key_id }}{{ form.revision_id }}
+{{ form.non_field_errors }}{{ form.key_id.errors }}{{ form.revision_id.errors }}
+{% if duplicate %}<div class="alert warning"><div><a href="{% url 'detail' duplicate.pk %}" target="_blank" rel="noopener">{{ duplicate.title }} · {{ duplicate.day|date:"d.m.Y" }} · <span class="money">{{ duplicate.cents|eur }}</span> ↗</a>{{ form.confirm.as_field_group }}</div></div>{% endif %}
+<div class="fields">
+<div>{{ form.kind.as_field_group }}</div><div>{{ form.amount.as_field_group }}</div>
+<div>{{ form.title.as_field_group }}</div>
+<div>
+  {{ form.category.as_field_group }}
+  <small id="category-euer-hint" class="euer-hint"></small>
+  <label class="cat-toggle" id="cat-toggle-wrap"><input type="checkbox" id="show-all-categories"><span>Weitere amtliche EÜR-Kategorien anzeigen</span></label>
+</div>
+<div>{{ form.day.as_field_group }}</div><div>{{ form.partner.as_field_group }}</div>
+</div>
+{% if not obj and not doc %}
+<div class="drop compact-drop">
+  <label for="id_file"><b>{% icon "paperclip" %}Belegdatei anhängen (optional)</b><small>JPG, PNG, PDF bis 12 MB oder XML bis 4 MB — oder einfach leer lassen.</small></label>
+  <input type="file" id="id_file" name="file" accept=".jpg,.jpeg,.png,.pdf,.xml">
+  <button type="button" id="camera" class="mobile">{% icon "camera" %}Foto aufnehmen</button>
+</div>
+{% endif %}
+<details class="extras" {% if obj or monthly or form.errors or form.note.value %}open{% endif %}><summary>Referenz, Fälligkeit, Nachweis &amp; weitere Angaben</summary>
+<div class="stack"><div class="fields">
+<div>{{ form.reference.as_field_group }}</div><div>{{ form.due.as_field_group }}</div>
+<div>{{ form.service_day.as_field_group }}</div>
+<div id="percent">{{ form.percent.as_field_group }}</div>
+{% if not doc %}<div>{{ form.proof.as_field_group }}</div>{% endif %}
+</div>
+<div>{{ form.note.as_field_group }}</div>
+<div class="check">{{ form.monthly }}{{ form.monthly.label_tag }}</div>
+</div></details>
+{% if obj %}<div>{{ form.reason.as_field_group }}</div>
+<p class="hint">Diese Änderung wirkt auch auf frühere Jahreswerte. Der ursprüngliche Stand bleibt in der Historie erhalten.</p>
+{% else %}<hr>
+<div class="check">{{ form.pay_now }}{{ form.pay_now.label_tag }}</div>
+<div class="fields" id="paid"><div>{{ form.paid_on.as_field_group }}</div><div>{{ form.account.as_field_group }}</div></div>
+<p class="hint">Für eine Teilzahlung erst als offen speichern und anschließend den erhaltenen oder gezahlten Betrag eintragen.</p>
+{% endif %}
+<div class="actions"><button class="primary">{% icon "check" %}{% if obj %}Korrektur speichern{% else %}Beleg speichern{% endif %}</button>
+<a class="link" href="{% if obj %}{% url 'detail' obj.pk %}{% else %}{% url 'journal' %}{% endif %}">Abbrechen</a></div>
+</form>
+{{ categories|json_script:"categories" }}
+{{ standard_categories|json_script:"standard-categories" }}
+{{ extended_categories|json_script:"extended-categories" }}
+{{ euer_meta|json_script:"euer-meta" }}
+{% if doc %}</div>{% endif %}</div>{% endblock %}

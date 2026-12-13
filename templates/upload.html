@@ -1,0 +1,16 @@
+{% extends "base.html" %}{% block title %}Beleg erfassen{% endblock %}
+{% block content %}<div class="narrow"><div class="heading"><h1>Beleg erfassen</h1></div>
+{% if not target %}
+<div class="tabs">
+  <a class="tab" href="{% url 'new' %}">{% icon "pencil" %}Manuell erfassen</a>
+  <a class="tab active" href="{% url 'upload' %}">{% icon "scan-line" %}Nur Datei schnell ablegen</a>
+</div>
+{% endif %}
+<form method="post" enctype="multipart/form-data" class="sheet stack">{% csrf_token %}
+<div class="drop"><span class="glyph">{% icon "scan-line" %}</span><h2>Original auswählen</h2><p>Foto oder Datei hier ablegen. JPG, PNG und PDF bis 12 MB, XML bis 4 MB.</p>
+<input type="file" id="id_file" name="file" accept=".jpg,.jpeg,.png,.pdf,.xml" aria-label="Belegdatei" required>
+<button type="button" id="camera" class="mobile">{% icon "camera" %}Foto aufnehmen</button></div>
+{% if target %}<button class="primary">Dem Vorgang hinzufügen</button>{% else %}
+<div class="actions"><button name="action" value="later" class="primary">Im Eingang ablegen</button><button name="action" value="now">Speichern &amp; zuordnen</button></div>
+<p class="hint">Du kannst den Beleg später prüfen. Erst eine bestätigte Zahlung verändert die Übersicht.</p>{% endif %}
+</form><a class="link" href="{% if target %}{% url 'detail' target %}{% else %}{% url 'journal' %}{% endif %}">Zurück</a></div>{% endblock %}

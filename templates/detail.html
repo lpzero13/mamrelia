@@ -1,0 +1,50 @@
+{% extends "base.html" %}{% block title %}Vorgang {{ e.pk }}{% endblock %}
+{% block content %}
+<div class="heading"><div><h1>{{ e.title }}</h1><p>{{ e.get_kind_display }} · Nr. {{ e.pk }} · {{ e.state }}</p></div>
+<div class="actions"><a class="btn" href="{% url 'journal' %}">Alle Belege</a>
+{% if linked_invoice %}<a class="btn" href="{% url 'invoice_detail' linked_invoice.pk %}">{% icon "file-text" %}{{ linked_invoice.display_title }}</a>{% endif %}
+{% if linked_asset %}<a class="btn" href="{% url 'asset_detail' linked_asset.pk %}">{% icon "building-2" %}Anlage: {{ linked_asset.name }}</a>{% elif e.kind == "cost" and not e.void and user.is_staff %}<a class="btn" href="{% url 'assets' %}?entry={{ e.pk }}">{% icon "building-2" %}Als Anlage aktivieren</a>{% endif %}
+{% if not e.void %}<a class="btn" href="{% url 'new' %}?copy={{ e.pk }}">{% icon "copy" %}Kopieren</a>{% if user.is_staff %}<a class="btn" href="{% url 'edit' e.pk %}">{% icon "pencil" %}Korrigieren</a>{% endif %}{% endif %}</div></div>
+<div class="columns"><div class="stack">
+<section class="sheet">
+<div class="between"><h2>{{ e.category_name }}</h2><strong class="money">{{ e.cents|eur }}</strong></div>
+<dl><dt>Belegdatum</dt><dd>{{ e.day|date:"d.m.Y" }}</dd>
+{% if e.service_day %}<dt>Leistungsdatum</dt><dd>{{ e.service_day|date:"d.m.Y" }}</dd>{% endif %}
+{% if e.partner %}<dt>Geschäftspartner</dt><dd>{{ e.partner }}</dd>{% endif %}
+{% if e.reference %}<dt>Referenz</dt><dd>{{ e.reference }}</dd>{% endif %}
+{% if e.due %}<dt>Fälligkeit</dt><dd>{{ e.due|date:"d.m.Y" }}</dd>{% endif %}
+{% if e.percent != 100 %}<dt>Betrieblicher Anteil</dt><dd>{{ e.percent }} %</dd>{% endif %}
+{% if e.monthly %}<dt>Wiederholung</dt><dd>Monatliche Vorlage</dd>{% endif %}
+{% if e.proof %}<dt>Nachweis</dt><dd>{{ e.proof }}</dd>{% endif %}
+{% if e.note %}<dt>Notiz</dt><dd>{{ e.note }}</dd>{% endif %}</dl>
+</section>
+<section class="sheet stack" id="zahlung">
+<div class="between"><h2>Zahlungen</h2>{% if not e.void %}<span class="chip {% if e.remaining %}amber{% endif %} money">{{ e.remaining|eur }} offen</span>{% endif %}</div>
+{% for p in e.payments.all %}<div class="payment {% if p.void %}muted{% endif %}">
+<div class="between"><span>{{ p.day|date:"d.m.Y" }} · {{ p.get_account_display }}{% if p.void %} · Storniert{% endif %}</span><b class="money">{{ p.cents|eur }}</b></div>
+{% if not p.void and user.is_staff %}<details><summary>Fehleingabe stornieren</summary><form method="post" class="stack" action="{% url 'cancel' e.pk %}">{% csrf_token %}<input type="hidden" name="payment" value="{{ p.pk }}"><input type="hidden" name="revision" value="{{ e.revision }}"><label>Warum ist die Zahlung falsch?<input name="reason" maxlength="300" required></label><button class="danger">Zahlung stornieren</button></form></details>{% endif %}</div>
+{% empty %}<p>Keine Zahlungen erfasst.</p>{% endfor %}
+{% if e.remaining and not e.void %}<form method="post" class="stack">{% csrf_token %}{{ form.non_field_errors }}
+{{ form.key }}{{ form.revision }}
+<div class="fields"><div>{{ form.amount.as_field_group }}</div><div>{{ form.day.as_field_group }}</div><div>{{ form.account.as_field_group }}</div></div>
+<p class="hint">Nur tatsächliche Zahlungen eintragen. Der Rest bleibt bei Teilzahlungen offen.</p><button class="primary">Zahlung erfassen</button></form>{% endif %}
+</section>
+</div>
+<div class="stack">
+{% for doc in e.documents.all %}{% include "document.html" %}{% empty %}{% if not e.proof %}<p class="alert warning">{% icon "circle-alert" %}Ein Nachweis fehlt noch.</p>{% endif %}{% endfor %}
+{% if not e.void %}<a class="btn" href="{% url 'upload' %}?entry={{ e.pk }}">{% icon "paperclip" %}Original hinzufügen</a>{% endif %}
+<section class="sheet"><h2>{% icon "history" %}Historie</h2>
+{% for event in changes %}<details><summary>{{ event.action }}<small>{{ event.created|date:"d.m.Y H:i" }} · {{ event.actor.username }}</small></summary>
+{% if event.reason %}<p>{{ event.reason }}</p>{% endif %}
+{% with v=event.snapshot.entry %}<p>{{ v.title }} · <span class="money">{{ v.cents|eur }}</span> · {{ v.day }}{% if v.service_day %} · Leistung am {{ v.service_day }}{% endif %}</p>
+<small>{{ v.partner }} {{ v.reference }} · {{ v.category }} · {{ v.percent }} %</small><small>{{ v.note }} {{ v.proof }}</small>{% endwith %}
+{% for p in event.snapshot.payments %}<small>{{ p.day }} · <span class="money">{{ p.cents|eur }}</span> · {{ p.account }}{% if p.void %} · Storniert{% endif %}</small>{% endfor %}</details>{% endfor %}</section>
+{% if user.is_staff and refund_form %}<details class="sheet"><summary>Wirtschaftliche Erstattung erfassen</summary>
+<form method="post" class="stack" action="{% url 'refund' e.pk %}">{% csrf_token %}
+<p class="hint">Für echte Rückzahlungen (z. B. nach Jahreswechsel): Der ursprüngliche Zahlungseingang bleibt unverändert und die Rückzahlung wird im tatsächlichen Zahlungsjahr als eigener Vorgang verbucht.</p>
+<div class="fields">{{ refund_form.as_div }}</div>
+<button class="primary">Erstattung verbuchen</button></form></details>{% endif %}
+{% if user.is_staff and not e.active_payments and not e.void %}<details class="sheet"><summary>Vorgang stornieren</summary>
+<form method="post" class="stack" action="{% url 'cancel' e.pk %}">{% csrf_token %}<input type="hidden" name="revision" value="{{ e.revision }}"><label>Grund des Stornos<input name="reason" maxlength="300" required></label><button class="danger">Storno bestätigen</button></form></details>{% endif %}
+</div></div>
+{% endblock %}

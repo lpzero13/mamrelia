@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Kundenstamm{% endblock %}
+{% block content %}
+<div class="heading">
+  <div>
+    <h1>Kunden & Studios</h1>
+    <p>Wiederkehrende Rechnungsempfänger und Abrechnungswege.</p>
+  </div>
+  <div class="actions">
+    <a class="btn" href="{% url 'invoices' %}">{% icon "arrow-left" %}Rechnungen</a>
+    <a class="btn" href="{% url 'services' %}">{% icon "layers" %}Leistungen</a>
+  </div>
+</div>
+
+<div class="columns">
+  <section class="sheet">
+    <h2>Gespeicherte Kunden ({{ items|length }})</h2>
+    {% for c in items %}
+    <a href="{% url 'customer_edit' c.pk %}" class="line {% if not c.active %}muted{% endif %}">
+      <span class="glyph">{% icon "circle-user-round" %}</span>
+      <span class="grow">
+        <b>{{ c.name }}</b>
+        <small>{{ c.get_billing_mode_display }}{% if c.city %} · {{ c.city }}{% endif %}{% if c.email %} · {{ c.email }}{% endif %}</small>
+      </span>
+      {% if not c.active %}<span class="chip neutral">Archiviert</span>{% endif %}
+      {% icon "chevron-right" %}
+    </a>
+    {% empty %}
+    <div class="empty">{% icon "circle-user-round" %}Noch keine Kunden angelegt.</div>
+    {% endfor %}
+  </section>
+
+  <form method="post" class="sheet stack">
+    {% csrf_token %}
+    <h2>{% if obj %}Kunde bearbeiten{% else %}Neuer Kunde{% endif %}</h2>
+    <div class="fields single">{{ form.as_div }}</div>
+    <div class="actions">
+      <button class="primary">Speichern</button>
+      {% if obj %}<a class="btn" href="{% url 'customers' %}">Abbrechen</a>{% endif %}
+    </div>
+  </form>
+</div>
+{% endblock %}

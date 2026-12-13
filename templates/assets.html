@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Anlagen & AfA{% endblock %}
+{% block content %}
+<div class="heading">
+  <div>
+    <h1>Anlagenverzeichnis (AVEÜR)</h1>
+    <p>AfA {{ year }}: <b class="money">{{ total_afa|eur }}</b> · Restbuchwert Ende {{ year }}: <b class="money">{{ total_book|eur }}</b></p>
+  </div>
+  <div class="actions">
+    <a class="btn" href="{% url 'year' %}#aveuer">{% icon "chart-column" %}EÜR-Übersicht</a>
+  </div>
+</div>
+
+<div class="columns">
+  <section class="sheet">
+    <h2>Aktive Anlagen ({{ rows|length }})</h2>
+    {% for r in rows %}
+    <a href="{% url 'asset_detail' r.asset.pk %}" class="line">
+      <span class="glyph">{% icon "building-2" %}</span>
+      <span class="grow">
+        <b>{{ r.asset.name }}</b>
+        <small>
+          {{ r.asset.purchase_day|date:"d.m.Y" }} · {{ r.asset.get_method_display }}
+          {% if r.asset.method == "linear" %} ({{ r.asset.useful_years }} J.){% endif %}
+          {% if r.asset.disposal_day %} · Abgang {{ r.asset.disposal_day|date:"d.m.Y" }}{% endif %}
+        </small>
+      </span>
+      <span class="right">
+        <b class="money">{{ r.afa_this_year|eur }}</b>
+        <small>AfA {{ year }} · Rest {{ r.end_book|eur }}</small>
+      </span>
+      {% icon "chevron-right" %}
+    </a>
+    {% empty %}
+    <div class="empty start">
+      {% icon "building-2" %}
+      <b>Noch keine Anlagen erfasst</b>
+      <p>Geräte, Laptops oder Ausstattung über mehrere Jahre werden hier mit automatischem Abschreibungsplan (AfA / GWG) verwaltet.</p>
+    </div>
+    {% endfor %}
+  </section>
+
+  {% if user.is_staff %}
+  <form method="post" class="sheet stack">
+    {% csrf_token %}
+    <h2>Neue Anlage erfassen</h2>
+    <div class="fields single">{{ form.as_div }}</div>
+    <p class="hint">Wenn ein bestehender Ausgaben-Vorgang verknüpft wird, rechnet die EÜR automatisch nur die Jahres-AfA statt der vollen Kaufsumme an (kein Doppelabzug).</p>
+    <button class="primary">{% icon "plus" %}Anlage speichern</button>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}

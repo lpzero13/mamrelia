@@ -1,0 +1,153 @@
+{% extends "base.html" %}
+{% block title %}Steuerprognose {{ year }}{% endblock %}
+{% block content %}
+<div class="heading">
+  <div>
+    <h1>Steuerprognose {{ year }}</h1>
+    <p>{{ calc.tariff_label }} · reines Info-Tool, es wird nichts gespeichert</p>
+  </div>
+  <div class="actions">
+    <form method="get" class="actions">
+      <select name="jahr" aria-label="Steuerjahr">
+        {% for y in years %}<option {% if y == year %}selected{% endif %}>{{ y }}</option>{% endfor %}
+      </select>
+      <button>Jahr wechseln</button>
+    </form>
+    <a class="btn" href="{% url 'year' %}?jahr={{ year }}">{% icon "chart-column" %}EÜR {{ year }}</a>
+  </div>
+</div>
+
+<section class="sheet stack" id="tax-calc">
+  <div class="between">
+    <div class="tax-pills">
+      <span class="chip">EÜR-Gewinn {{ year }}: <b class="money">{{ calc.euer_profit_cents|eur }}</b></span>
+      <label class="mode-switch">
+        <input type="checkbox" id="tc-married" checked>
+        <span>Mit Partner/in (Einzel- vs. Zusammenveranlagung)</span>
+      </label>
+      <label class="mode-switch" id="tc-owner-wrap">
+        <span>Selbstständigkeit:</span>
+        <select id="tc-owner" aria-label="Zuordnung der Selbstständigkeit">
+          <option value="a" selected>Person 1</option>
+          <option value="b">Person 2</option>
+        </select>
+      </label>
+    </div>
+    <button type="button" id="tc-reset" class="btn-subtle">Zurücksetzen</button>
+  </div>
+
+  <div class="tax-matrix" id="tc-matrix">
+    <div class="tm-head">
+      <span></span>
+      <span>Person 1 <small id="tc-badge-a">inkl. EÜR-Gewinn</small></span>
+      <span class="partner-col">Person 2 <small id="tc-badge-b" hidden>inkl. EÜR-Gewinn</small></span>
+    </div>
+    <div class="tm-row">
+      <div class="tm-label"><b>Bruttoarbeitslohn</b><small>Lohnsteuerbescheinigung Zeile 3</small></div>
+      <div class="tm-cell"><span class="mobile-person-tag">Person 1</span><div class="eur-field"><input id="tc-a-wage" type="text" inputmode="decimal" placeholder="0,00" aria-label="Bruttoarbeitslohn Person 1"><span>€</span></div></div>
+      <div class="tm-cell partner-col"><span class="mobile-person-tag">Person 2</span><div class="eur-field"><input id="tc-b-wage" type="text" inputmode="decimal" placeholder="0,00" aria-label="Bruttoarbeitslohn Person 2"><span>€</span></div></div>
+    </div>
+    <div class="tm-row">
+      <div class="tm-label"><b>Gezahlte Lohnsteuer</b><small>Lohnsteuer inkl. SolZ &amp; KiSt</small></div>
+      <div class="tm-cell"><span class="mobile-person-tag">Person 1</span><div class="eur-field"><input id="tc-a-tax" type="text" inputmode="decimal" placeholder="0,00" aria-label="Lohnsteuer Person 1"><span>€</span></div></div>
+      <div class="tm-cell partner-col"><span class="mobile-person-tag">Person 2</span><div class="eur-field"><input id="tc-b-tax" type="text" inputmode="decimal" placeholder="0,00" aria-label="Lohnsteuer Person 2"><span>€</span></div></div>
+    </div>
+    <div class="tm-row">
+      <div class="tm-label"><b>Vorsorge &amp; Sonderausgaben</b><small>z. B. RV-, KV- &amp; PV-Beiträge</small></div>
+      <div class="tm-cell"><span class="mobile-person-tag">Person 1</span><div class="eur-field"><input id="tc-a-ded" type="text" inputmode="decimal" placeholder="0,00" aria-label="Vorsorge Person 1"><span>€</span></div></div>
+      <div class="tm-cell partner-col"><span class="mobile-person-tag">Person 2</span><div class="eur-field"><input id="tc-b-ded" type="text" inputmode="decimal" placeholder="0,00" aria-label="Vorsorge Person 2"><span>€</span></div></div>
+    </div>
+
+    <details class="tm-more">
+      <summary>Weitere Angaben (Werbungskosten, Kirchensteuer, Elterngeld, Vorauszahlungen, Szenario)</summary>
+      <div class="tax-matrix">
+        <div class="tm-row">
+          <div class="tm-label"><b>Werbungskosten</b><small>min. 1.230 € automatisch bei Lohn</small></div>
+          <div class="tm-cell"><span class="mobile-person-tag">Person 1</span><div class="eur-field"><input id="tc-a-work" type="text" inputmode="decimal" placeholder="1.230,00" aria-label="Werbungskosten Person 1"><span>€</span></div></div>
+          <div class="tm-cell partner-col"><span class="mobile-person-tag">Person 2</span><div class="eur-field"><input id="tc-b-work" type="text" inputmode="decimal" placeholder="1.230,00" aria-label="Werbungskosten Person 2"><span>€</span></div></div>
+        </div>
+        <div class="tm-row">
+          <div class="tm-label"><b>Lohnersatzleistungen</b><small>z. B. Elterngeld (§ 32b EStG)</small></div>
+          <div class="tm-cell"><span class="mobile-person-tag">Person 1</span><div class="eur-field"><input id="tc-a-prog" type="text" inputmode="decimal" placeholder="0,00" aria-label="Lohnersatz Person 1"><span>€</span></div></div>
+          <div class="tm-cell partner-col"><span class="mobile-person-tag">Person 2</span><div class="eur-field"><input id="tc-b-prog" type="text" inputmode="decimal" placeholder="0,00" aria-label="Lohnersatz Person 2"><span>€</span></div></div>
+        </div>
+        <div class="tm-row">
+          <div class="tm-label"><b>Kirchensteuer</b><small>Bundeslandabhängig</small></div>
+          <div class="tm-cell"><span class="mobile-person-tag">Person 1</span><select id="tc-a-kist" aria-label="Kirchensteuer Person 1"><option value="0">Keine (0 %)</option><option value="8">8 % (BY / BW)</option><option value="9">9 % (übrige)</option></select></div>
+          <div class="tm-cell partner-col"><span class="mobile-person-tag">Person 2</span><select id="tc-b-kist" aria-label="Kirchensteuer Person 2"><option value="0">Keine (0 %)</option><option value="8">8 % (BY / BW)</option><option value="9">9 % (übrige)</option></select></div>
+        </div>
+        <div class="tm-row">
+          <div class="tm-label"><b>Vorauszahlungen &amp; Rücklage</b><small>Ans Finanzamt gezahlt / selbst gespart</small></div>
+          <div class="eur-field"><input id="tc-prepay" type="text" inputmode="decimal" placeholder="Vorauszahlung" aria-label="Vorauszahlungen"><span>€</span></div>
+          <div class="eur-field"><input id="tc-reserve" type="text" inputmode="decimal" placeholder="Eigene Rücklage" aria-label="Eigene Rücklage"><span>€</span></div>
+        </div>
+        <div class="tm-row">
+          <div class="tm-label"><b>Gewinn-Szenario testen</b><small>Leer = echter EÜR-Gewinn ({{ calc.euer_profit_cents|eur }})</small></div>
+          <div class="eur-field"><input id="tc-profit-override" type="text" inputmode="decimal" placeholder="automatisch aus EÜR" aria-label="Gewinn-Szenario"><span>€</span></div>
+          <div class="partner-col"></div>
+        </div>
+      </div>
+    </details>
+  </div>
+</section>
+
+<div id="tc-rec-banner" class="alert" role="status">
+  {% icon "circle-check" %}
+  <span id="tc-rec-text">Gib oben deine geschätzten Jahreswerte ein — das Ergebnis aktualisiert sich sofort.</span>
+</div>
+
+<div class="duo">
+  <section class="sheet stack" id="tc-joint-card">
+    <div class="between">
+      <h2>Zusammenveranlagung (Splitting)</h2>
+      <span class="chip" id="tc-joint-badge" hidden>Günstiger</span>
+    </div>
+    <div class="result-hero">
+      <small id="tc-joint-bal-label">Voraussichtliche Nachzahlung</small>
+      <strong class="money" id="tc-joint-bal">0,00 €</strong>
+      <small id="tc-joint-reserve-hint" hidden></small>
+    </div>
+    <dl>
+      <dt>Gemeinsames zvE</dt><dd class="money" id="tc-joint-zve">0,00 €</dd>
+      <dt>Einkommensteuer (Splitting)</dt><dd class="money" id="tc-joint-est">0,00 €</dd>
+      <dt>Solidaritätszuschlag &amp; KiSt</dt><dd class="money" id="tc-joint-extra">0,00 €</dd>
+      <dt><b>Gesamtsteuer</b></dt><dd class="money"><b id="tc-joint-total">0,00 €</b></dd>
+      <dt>Bereits gezahlt (LSt + VZ)</dt><dd class="money" id="tc-joint-paid">0,00 €</dd>
+    </dl>
+  </section>
+
+  <section class="sheet stack" id="tc-single-card">
+    <div class="between">
+      <h2>Einzelveranlagung (Grundtarif)</h2>
+      <span class="chip" id="tc-single-badge" hidden>Günstiger</span>
+    </div>
+    <div class="result-hero">
+      <small id="tc-single-bal-label">Voraussichtliche Nachzahlung</small>
+      <strong class="money" id="tc-single-bal">0,00 €</strong>
+      <small id="tc-single-reserve-hint" hidden></small>
+    </div>
+    <dl>
+      <dt>zvE (Person 1 / Person 2)</dt><dd class="money" id="tc-single-zve">0,00 €</dd>
+      <dt>Einkommensteuer (Summe)</dt><dd class="money" id="tc-single-est">0,00 €</dd>
+      <dt>Solidaritätszuschlag &amp; KiSt</dt><dd class="money" id="tc-single-extra">0,00 €</dd>
+      <dt><b>Gesamtsteuer</b></dt><dd class="money"><b id="tc-single-total">0,00 €</b></dd>
+      <dt>Bereits gezahlt (LSt + VZ)</dt><dd class="money" id="tc-single-paid">0,00 €</dd>
+    </dl>
+  </section>
+</div>
+
+<section class="sheet">
+  <div class="between">
+    <h2>Steuereffekt deiner Selbstständigkeit</h2>
+    <span class="chip" id="tc-biz-badge">Live aus EÜR {{ year }}</span>
+  </div>
+  <div class="biz-strip">
+    <div><small>Angesetzter Gewinn</small><strong class="money" id="tc-biz-profit">{{ calc.euer_profit_cents|eur }}</strong></div>
+    <div><small>Mehrsteuer durch Selbstständigkeit</small><strong class="money" id="tc-biz-delta">0,00 €</strong></div>
+    <div><small>Empfohlene Rücklage vom Gewinn</small><strong id="tc-biz-pct">0,0 %</strong></div>
+  </div>
+  <p class="hint">Berechnet exakt nach § 32a / § 32b EStG und SolZG (inkl. 1.230 € Arbeitnehmer-Pauschbetrag). Unverbindliches Info-Tool — Kinderfreibeträge, Kapitalerträge oder Sonderfälle bleiben in der amtlichen Erklärung zu prüfen.</p>
+</section>
+
+{{ tariff_data|json_script:"tax-tariff-data" }}
+{% endblock %}

@@ -1,0 +1,10 @@
+<section class="sheet stack document"><h2>{% icon "paperclip" %}Original</h2>
+{% if doc.mime|slice:":6" == "image/" %}<img src="{% url 'image' doc.pk %}" alt="Belegvorschau">{% endif %}
+<div><b>{{ doc.name }}</b><small>Eingang am {{ doc.added|date:"d.m.Y, H:i" }}</small></div>
+<a class="btn" href="{% url 'original' doc.pk %}">{% icon "download" %}Original herunterladen</a>
+<details><summary>Prüfsumme (SHA-256)</summary><small>{{ doc.digest }}</small></details>
+{% if doc.entry_id and e and user.is_staff %}<details><summary>Falsche Zuordnung korrigieren</summary>
+<form method="post" class="stack" action="{% url 'unlink' doc.pk %}">{% csrf_token %}
+<input type="hidden" name="entry" value="{{ e.pk }}"><input type="hidden" name="revision" value="{{ e.revision }}">
+<label>Grund der Korrektur<input name="reason" required maxlength="300"></label>
+<button>Zurück in den Eingang</button></form></details>{% endif %}</section>

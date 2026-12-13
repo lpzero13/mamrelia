@@ -1,0 +1,594 @@
+"""Tests for invoicing, PDF archival, § 19 UStG, bank CSV, refunds, assets/AfA, EÜR, and ZIP."""
+
+import hashlib
+import io
+import json
+import zipfile
+from datetime import date
+
+from django.contrib.auth.models import User
+from django.core.exceptions import ValidationError
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import IntegrityError, transaction
+from django.test import TestCase, override_settings
+
+from ledger.demo import seed
+from ledger.domain import entries, report, store_file
+from ledger.euer import (
+    asset_schedule,
+    build_year_export_zip,
+    close_year,
+    create_economic_refund,
+    euer_report,
+)
+from ledger.income_tax import (
+    ForecastInput,
+    compute_household_forecast,
+    est_grundtarif_eur,
+    solz_cents,
+)
+from ledger.invoicing import (
+    cancel_invoice,
+    get_tax_profile,
+    issue_invoice,
+    kleinunternehmer_check,
+    mark_invoice_paid,
+)
+from ledger.models import (
+    Asset,
+    Business,
+    Customer,
+    Entry,
+    Invoice,
+    InvoiceLine,
+    Payment,
+    ServiceItem,
+    YearSnapshot,
+)
+
+
+@override_settings(PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"], DEMO=False)
+class ExtendedSuiteTests(TestCase):
+    def setUp(self):
+        self.manager = User.objects.create_user("test-admin", password="test", is_staff=True)
+        self.client.force_login(self.manager)
+        Business.objects.create(name="Mamrelia", owner="Musterperson", account="bank")
+
+    def test_invoice_lifecycle_pdf_and_cross_year_checkoff(self):
+        tp = get_tax_profile()
+        tp.street = "Musterstraße 5"
+        tp.postal_code = "10115"
+        tp.city = "Musterstadt"
+        tp.iban = "DE00123456780000000000"
+        tp.save()
+
+        # Draft creation via HTTP with custom per-invoice sender / Leistende(r)
+        resp = self.client.post(
+            "/rechnungen/neu/",
+            {
+                "sender_business_name": "Pilates Praxis Süd",
+                "sender_owner": "Erika Musterfrau",
+                "sender_street": "Sonnenweg 3",
+                "sender_postal_code": "10115",
+                "sender_city": "Musterstadt",
+                "recipient_name": "Studio Südstadt",
+                "recipient_address": "Lindenallee 10\n10115 Musterstadt",
+                "issue_day": "2025-12-20",
+                "service_day": "2025-12-18",
+                "due_day": "2026-01-05",
+                "line_title": ["Pilates Einzelstunde (Übung)"],
+                "line_desc": ["4 Einheiten à 75 €"],
+                "line_qty": ["4"],
+                "line_unit": ["Stunde"],
+                "line_price": ["75,00"],
+                "line_vat": ["0"],
+                "submit_action": "draft",
+            },
+        )
+        self.assertEqual(resp.status_code, 302)
+        inv = Invoice.objects.get()
+        self.assertEqual(inv.status, "draft")
+        self.assertEqual(inv.gross_cents, 30000)
+        self.assertEqual(inv.sender_snapshot["owner"], "Erika Musterfrau")
+
+        # Cannot issue while VAT status is unknown
+        with self.assertRaises(ValidationError):
+            issue_invoice(inv.pk, self.manager)
+
+        # Configure small business status and issue
+        tp.vat_status = "small_business"
+        tp.prior_year_revenue_cents = 1000000
+        tp.save()
+        inv = issue_invoice(inv.pk, self.manager)
+        self.assertEqual(inv.status, "issued")
+        self.assertEqual(inv.number, "RE-2025-001")
+        self.assertIsNotNone(inv.pdf_document_id)
+        self.assertIsNotNone(inv.entry_id)
+
+        # PDF bytes valid and immutable even after sender address changes
+        original_pdf = bytes(inv.pdf_document.content)
+        self.assertTrue(original_pdf.startswith(b"%PDF-1.4"))
+        self.assertIn(b"%%EOF", original_pdf[-128:])
+        tp.street = "Geänderte Straße 99"
+        tp.save()
+        pdf_resp = self.client.get(f"/rechnungen/{inv.pk}/pdf/")
+        self.assertEqual(pdf_resp.status_code, 200)
+        self.assertEqual(b"".join(pdf_resp.streaming_content), original_pdf)
+
+        # Unpaid invoice does NOT count as profit in 2025
+        self.assertEqual(report(entries(), 2025)["sums"].profit, 0)
+        self.assertEqual(inv.payment_state, "Überfällig")
+
+        # Trigger protects issued invoice from modification or deletion
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Invoice.objects.filter(pk=inv.pk).update(gross_cents=99999)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Invoice.objects.filter(pk=inv.pk).delete()
+
+        # Check off as paid in January 2026 -> counts in 2026, not 2025!
+        pay_resp = self.client.post(
+            f"/rechnungen/{inv.pk}/bezahlt/",
+            {"day": "2026-01-04", "account": "bank"},
+        )
+        self.assertEqual(pay_resp.status_code, 302)
+        inv.refresh_from_db()
+        self.assertEqual(inv.payment_state, "Bezahlt")
+        self.assertEqual(inv.paid_day, date(2026, 1, 4))
+        self.assertEqual(report(entries(), 2025)["sums"].profit, 0)
+        self.assertEqual(report(entries(), 2026)["sums"].profit, 30000)
+
+        # Reset accidental payment back to unpaid -> 2026 profit returns to 0 and invoice is open again
+        unpay_resp = self.client.post(f"/rechnungen/{inv.pk}/offen/", {})
+        self.assertEqual(unpay_resp.status_code, 302)
+        inv.refresh_from_db()
+        self.assertEqual(inv.remaining, 30000)
+        self.assertEqual(report(entries(), 2026)["sums"].profit, 0)
+
+    def test_invoice_cancellation_and_standard_vat(self):
+        tp = get_tax_profile()
+        tp.vat_status = "standard"
+        tp.save()
+        cust = Customer.objects.create(name="Partner GmbH", billing_mode="credit_note")
+        inv = Invoice.objects.create(
+            customer=cust,
+            recipient_name=cust.name,
+            issue_day=date(2026, 2, 10),
+            vat_status="standard",
+        )
+        InvoiceLine.objects.create(
+            invoice=inv,
+            position=1,
+            title="Workshop",
+            quantity_hundredths=200,
+            unit="Stunde",
+            unit_cents=10000,
+            vat_rate=19,
+        )
+        inv = issue_invoice(inv.pk, self.manager)
+        self.assertEqual((inv.net_cents, inv.vat_cents, inv.gross_cents), (20000, 3800, 23800))
+
+        # Cancel unpaid invoice -> creates ST-2026-001 PDF and voids linked open entry
+        corr, had_payments = cancel_invoice(inv.pk, self.manager, "Termin verschoben")
+        self.assertFalse(had_payments)
+        self.assertEqual(corr.kind, "correction")
+        self.assertEqual(corr.number, "ST-2026-001")
+        self.assertEqual(corr.gross_cents, -23800)
+        self.assertTrue(corr.pdf_document.content.startswith(b"%PDF-1.4"))
+        inv.refresh_from_db()
+        self.assertEqual(inv.status, "cancelled")
+        self.assertTrue(Entry.objects.get(pk=inv.entry_id).void)
+
+        # Next regular invoice continues RE sequence (RE-2026-002, NOT burnt by ST-2026-001!)
+        inv2 = Invoice.objects.create(
+            customer=cust,
+            recipient_name=cust.name,
+            issue_day=date(2026, 2, 12),
+            vat_status="standard",
+        )
+        InvoiceLine.objects.create(
+            invoice=inv2,
+            position=1,
+            title="Kurs 2",
+            quantity_hundredths=100,
+            unit_cents=10000,
+            vat_rate=19,
+        )
+        inv2 = issue_invoice(inv2.pk, self.manager)
+        self.assertEqual(inv2.number, "RE-2026-002")
+
+        # Unissued draft can be deleted cleanly
+        draft = Invoice.objects.create(recipient_name="Entwurf Test", issue_day=date(2026, 2, 15))
+        self.assertEqual(self.client.post(f"/rechnungen/{draft.pk}/loeschen/", {}).status_code, 302)
+        self.assertFalse(Invoice.objects.filter(pk=draft.pk).exists())
+
+    def test_kleinunternehmer_thresholds(self):
+        tp = get_tax_profile()
+        tp.vat_status = "small_business"
+        tp.prior_year_revenue_cents = None
+        tp.save()
+        # Unknown prior year triggers warning
+        self.assertEqual(kleinunternehmer_check(2026)["level"], "warning")
+
+        # Valid prior year within 25.000 EUR -> ok
+        tp.prior_year_revenue_cents = 1800000
+        tp.save()
+        self.assertEqual(kleinunternehmer_check(2026)["level"], "ok")
+
+        # Prior year > 25.000 EUR -> danger
+        tp.prior_year_revenue_cents = 2600000
+        tp.save()
+        self.assertEqual(kleinunternehmer_check(2026)["level"], "danger")
+
+        # Reset prior year, add open invoice pushing projected > 25.000 EUR -> warning
+        tp.prior_year_revenue_cents = 1500000
+        tp.save()
+        Entry.objects.create(
+            kind="income",
+            title="Großauftrag offen",
+            day=date(2026, 3, 1),
+            cents=2600000,
+            category="course",
+        )
+        self.assertEqual(kleinunternehmer_check(2026)["level"], "warning")
+
+        # Paid 50.000 EUR + open 60.000 EUR (> 100.000 EUR total) -> danger!
+        paid_big = Entry.objects.create(
+            kind="income",
+            title="Kurs bezahlt",
+            day=date(2026, 4, 1),
+            cents=5000000,
+            category="course",
+        )
+        Payment.objects.create(entry=paid_big, day=date(2026, 4, 1), account="bank", cents=5000000)
+        self.assertEqual(kleinunternehmer_check(2026)["level"], "warning")  # 76k <= 100k
+        Entry.objects.create(
+            kind="income",
+            title="Kurs 2 offen",
+            day=date(2026, 4, 2),
+            cents=6000000,
+            category="course",
+        )
+        check_100k = kleinunternehmer_check(2026)
+        self.assertEqual(check_100k["level"], "danger")
+        self.assertIn("100.000", check_100k["status_label"])
+
+    def test_economic_refund_across_years(self):
+        # Economic refund on paid income in another year (2025 -> refund in 2026)
+        e25 = Entry.objects.create(
+            kind="income", title="Jahreskurs", day=date(2025, 12, 1), cents=40000, category="course"
+        )
+        Payment.objects.create(entry=e25, day=date(2025, 12, 10), account="bank", cents=40000)
+        ref = create_economic_refund(
+            e25.pk, self.manager, 10000, date(2026, 2, 1), "bank", "Teilstorno Kurs"
+        )
+        self.assertEqual(ref.kind, "cost")
+        self.assertEqual(report(entries(), 2025)["sums"].profit, 40000)
+        self.assertEqual(report(entries(), 2026)["sums"].cost, 10000)
+
+    def test_assets_afa_aveuer_and_no_double_counting(self):
+        # Buy 1.200 EUR equipment in July 2025, paid immediately, activated as linear 3-year asset
+        purchase = Entry.objects.create(
+            kind="cost",
+            title="Laptop",
+            day=date(2025, 7, 10),
+            cents=120000,
+            category="it",
+        )
+        Payment.objects.create(entry=purchase, day=date(2025, 7, 10), account="bank", cents=120000)
+        asset = Asset.objects.create(
+            name="Laptop",
+            category="it",
+            purchase_day=date(2025, 7, 10),
+            cost_cents=120000,
+            business_percent=100,
+            method="linear",
+            useful_years=3,
+            entry=purchase,
+        )
+        sched = asset_schedule(asset)
+        self.assertEqual(sched[2025]["afa"], 20000)  # 6/36
+        self.assertEqual(sched[2026]["afa"], 40000)  # 12/36
+        self.assertEqual(sched[2027]["afa"], 40000)  # 12/36
+        self.assertEqual(sched[2028]["afa"], 20000)  # 6/36
+        self.assertEqual(sum(r["afa"] for r in sched.values()), 120000)
+
+        # EÜR 2025 must NOT double-count the 1.200 EUR purchase! Only 200 EUR AfA applies!
+        data25 = euer_report(2025)
+        self.assertEqual(data25["operating_cost_cents"], 0)
+        self.assertEqual(data25["afa_cents"], 20000)
+        self.assertEqual(data25["excluded_year_cents"], 120000)
+        self.assertEqual(data25["profit_cents"], -20000)
+
+        # Test GWG and disposal calculation
+        gwg = Asset.objects.create(
+            name="Matte Set",
+            purchase_day=date(2026, 2, 1),
+            cost_cents=50000,
+            method="gwg",
+            useful_years=1,
+        )
+        self.assertEqual(asset_schedule(gwg)[2026]["afa"], 50000)
+        asset.disposal_day = date(2026, 6, 15)
+        asset.disposal_cents = 70000
+        asset.save()
+        sched_disp = asset_schedule(asset)
+        self.assertEqual(sched_disp[2026]["afa"], 20000)  # 6 months in 2026
+        self.assertEqual(sched_disp[2026]["disposal_book"], 80000)  # 1000 - 200
+        self.assertEqual(sched_disp[2026]["disposal_proceeds"], 70000)
+        self.assertEqual(sched_disp[2026]["end_book"], 0)
+
+    def test_year_closing_snapshot_and_zip_export(self):
+        tp = get_tax_profile()
+        tp.vat_status = "small_business"
+        tp.prior_year_revenue_cents = 500000
+        tp.save()
+        inv = Invoice.objects.create(
+            recipient_name="Studio Test",
+            issue_day=date(2026, 3, 1),
+            vat_status="small_business",
+        )
+        InvoiceLine.objects.create(
+            invoice=inv, position=1, title="Kurs", quantity_hundredths=100, unit_cents=15000
+        )
+        inv = issue_invoice(inv.pk, self.manager)
+        mark_invoice_paid(inv.pk, self.manager, date(2026, 3, 5), "bank")
+
+        snap = close_year(2026, self.manager, note="Geprüft")
+        self.assertEqual(snap.version, 1)
+        # Immutable snapshot trigger check
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            YearSnapshot.objects.filter(pk=snap.pk).update(note="Manipuliert")
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            YearSnapshot.objects.filter(pk=snap.pk).delete()
+
+        # Re-closing without changes fails cleanly
+        with self.assertRaises(ValidationError):
+            close_year(2026, self.manager)
+
+        # ZIP package contains CSVs, PDF, archived original PDF, and verified MANIFEST.json
+        raw_zip = build_year_export_zip(2026)
+        with zipfile.ZipFile(io.BytesIO(raw_zip)) as zf:
+            names = set(zf.namelist())
+            self.assertIn("EUER-Uebersicht-2026.csv", names)
+            self.assertIn("Zahlungen-2026.csv", names)
+            self.assertIn("Anlagen-AVEUER-2026.csv", names)
+            self.assertIn("Rechnungen-2026.csv", names)
+            self.assertIn("Zusammenfassung-2026.pdf", names)
+            self.assertIn("MANIFEST.json", names)
+            manifest = json.loads(zf.read("MANIFEST.json").decode("utf-8"))
+            for fname, meta in manifest["files"].items():
+                self.assertEqual(hashlib.sha256(zf.read(fname)).hexdigest(), meta["sha256"])
+
+    def test_hidden_doc_staff_only_and_demo_pages(self):
+        doc, _ = store_file(SimpleUploadedFile("privat.xml", b"<x/>"), self.manager)
+        doc.hidden = True
+        doc.save(update_fields=["hidden"])
+        staff_less = User.objects.create_user("Buchhaltung2")
+        self.client.force_login(staff_less)
+        self.assertEqual(self.client.get(f"/datei/{doc.pk}/").status_code, 403)
+        self.assertEqual(self.client.get(f"/datei/{doc.pk}/zuordnen/").status_code, 403)
+
+        # Verify all new pages render cleanly with demo data
+        self.client.force_login(self.manager)
+        for url in (
+            "/",
+            "/rechnungen/",
+            "/rechnungen/neu/",
+            "/kunden/",
+            "/leistungen/",
+            "/anlagen/",
+            "/jahr/",
+            "/steuer/",
+            "/einstellungen/",
+        ):
+            self.assertEqual(self.client.get(url).status_code, 200, f"Failed on {url}")
+
+    @override_settings(DEMO=True)
+    def test_demo_seed_creates_complete_workspace(self):
+        Business.objects.all().delete()
+        User.objects.all().delete()
+        seed()
+        self.assertEqual(Invoice.objects.count(), 1)
+        self.assertEqual(Customer.objects.count(), 2)
+        self.assertEqual(ServiceItem.objects.count(), 2)
+        self.assertEqual(Asset.objects.count(), 1)
+        self.assertEqual(Invoice.objects.get().status, "issued")
+
+    def test_income_tax_tariff_splitting_progression_and_reserve(self):
+        # Exact § 32a EStG 2025 / 2026 Grundfreibetrag & SolZ exemption checks
+        self.assertEqual(est_grundtarif_eur(12096, 2025), 0)
+        self.assertGreater(est_grundtarif_eur(12500, 2025), 0)
+        self.assertEqual(est_grundtarif_eur(12348, 2026), 0)
+        self.assertGreater(est_grundtarif_eur(12600, 2026), 0)
+        self.assertEqual(solz_cents(20350, 2026, splitting=False), 0)
+        self.assertGreater(solz_cents(21000, 2026, splitting=False), 0)
+        self.assertEqual(solz_cents(40700, 2026, splitting=True), 0)
+
+        # Unequal incomes -> Splitting saves significant tax (stateless dataclass input)
+        fc = ForecastInput(
+            year=2026,
+            married=True,
+            a_gross_wage_cents=1500000,
+            a_deductions_cents=250000,
+            a_wage_tax_paid_cents=30000,
+            b_gross_wage_cents=7000000,
+            b_deductions_cents=1000000,
+            b_wage_tax_paid_cents=1400000,
+            prepayments_cents=10000,
+            reserve_cents=80000,
+        )
+        res = compute_household_forecast(fc, euer_profit_cents=600000)
+        self.assertEqual(res["recommendation"], "joint")
+        self.assertGreater(res["savings_cents"], 50000)
+        self.assertGreater(res["biz_tax_delta_cents"], 0)
+        # Assigning business profit to higher-earning Person B changes single assessment tax!
+        fc_b = ForecastInput(
+            year=2026,
+            married=True,
+            business_owner="b",
+            a_gross_wage_cents=1500000,
+            a_deductions_cents=250000,
+            b_gross_wage_cents=7000000,
+            b_deductions_cents=1000000,
+        )
+        res_b = compute_household_forecast(fc_b, euer_profit_cents=600000)
+        self.assertGreater(res_b["single"]["total_tax_cents"], res["single"]["total_tax_cents"])
+        self.assertEqual(res_b["joint"]["total_tax_cents"], res["joint"]["total_tax_cents"])
+        if res["best"]["balance_cents"] > 80000:
+            self.assertEqual(
+                res["best"]["remaining_savings_need_cents"],
+                res["best"]["balance_cents"] - 80000,
+            )
+
+        # Live preview present on /rechnungen/neu/ and /steuer/ is stateless & staff-only
+        self.assertContains(self.client.get("/rechnungen/neu/"), 'id="invoice-preview"')
+        self.assertContains(self.client.get("/steuer/?jahr=2026"), 'id="tax-calc"')
+        non_staff = User.objects.create_user("Mitarbeit")
+        self.client.force_login(non_staff)
+        self.assertEqual(self.client.get("/steuer/").status_code, 403)
+
+    def test_manual_entry_with_optional_file_and_extended_euer_category(self):
+        import uuid
+
+        xml = b"<Receipt>Steuerberatung</Receipt>"
+        resp = self.client.post(
+            "/neu/",
+            {
+                "kind": "cost",
+                "amount": "180,00",
+                "title": "Steuerberatung Jahresabschluss",
+                "partner": "Kanzlei Beispiel",
+                "day": "2026-04-10",
+                "category": "legal_tax",
+                "percent": "100",
+                "revision_id": 0,
+                "key_id": str(uuid.uuid4()),
+                "pay_now": "on",
+                "paid_on": "2026-04-11",
+                "account": "bank",
+                "file": SimpleUploadedFile("kanzlei.xml", xml),
+            },
+        )
+        self.assertEqual(resp.status_code, 302)
+        entry = Entry.objects.get(category="legal_tax")
+        self.assertEqual(entry.documents.count(), 1)
+        self.assertEqual(entry.documents.get().content, xml)
+        euer = euer_report(2026)
+        codes = {row["code"]: row["cents"] for row in euer["euer_lines"]}
+        self.assertEqual(codes.get("KZ 194 · Zeile 47"), 18000)
+
+    def test_monthly_grouped_incomes_expenses_and_quick_pay(self):
+        # Create one manual open income, one manual open expense, and one tax-free § 3 Nr. 26 income
+        inc = Entry.objects.create(
+            kind="income",
+            title="Workshop Studio",
+            partner="Studio West",
+            day=date(2026, 5, 10),
+            cents=45000,
+            category="course",
+        )
+        cost = Entry.objects.create(
+            kind="cost",
+            title="Miete Mai",
+            partner="Atelier",
+            day=date(2026, 5, 2),
+            cents=15000,
+            category="rent",
+        )
+        exempt = Entry.objects.create(
+            kind="income",
+            title="Übungsleiterpauschale",
+            day=date(2026, 5, 15),
+            cents=100000,
+            category="exempt_in",
+        )
+        Payment.objects.create(entry=exempt, day=date(2026, 5, 15), account="bank", cents=100000)
+
+        # Unified Einnahmen view includes manual incomes grouped under Mai 2026
+        r_in = self.client.get("/rechnungen/")
+        self.assertEqual(r_in.status_code, 200)
+        self.assertContains(r_in, "Mai 2026")
+        self.assertContains(r_in, "Workshop Studio")
+
+        # Ausgaben view groups expenses by month and supports category filter
+        r_out = self.client.get("/ausgaben/?kat=rent")
+        self.assertEqual(r_out.status_code, 200)
+        self.assertContains(r_out, "Mai 2026")
+        self.assertContains(r_out, "Miete Mai")
+
+        # 1-click quick pay & unpay on manual entries
+        self.assertEqual(
+            self.client.post(
+                f"/vorgang/{inc.pk}/bezahlt/", {"day": "2026-05-12", "account": "bank"}
+            ).status_code,
+            302,
+        )
+        inc.refresh_from_db()
+        self.assertEqual(inc.remaining, 0)
+        self.assertEqual(self.client.post(f"/vorgang/{inc.pk}/offen/", {}).status_code, 302)
+        inc.refresh_from_db()
+        self.assertEqual(inc.remaining, 45000)
+
+        # Tax-free § 3 Nr. 26 income does not increase taxable EÜR profit
+        self.assertEqual(euer_report(2026)["profit_cents"], 0)
+        self.assertEqual(
+            self.client.post(
+                f"/vorgang/{cost.pk}/bezahlt/", {"day": "2026-05-03", "account": "bank"}
+            ).status_code,
+            302,
+        )
+        self.assertEqual(euer_report(2026)["profit_cents"], -15000)
+
+    def test_hermes_agent_cli_recategorize_and_backup_integrity(self):
+        import tempfile
+        from pathlib import Path
+
+        from django.core.management import call_command
+        from django.db import connection
+
+        from ledger import backup
+
+        e = Entry.objects.create(
+            kind="cost",
+            title="Raummiete Studio West",
+            partner="Studio West",
+            day=date(2026, 6, 1),
+            cents=12000,
+            category="it",  # intentionally wrong category!
+        )
+        from ledger.domain import record
+
+        record(self.manager, "Erfasst", e)
+
+        out = io.StringIO()
+        call_command(
+            "agent",
+            "recategorize",
+            str(e.pk),
+            "rent",
+            "--reason",
+            "Raummiete lag unter EDV",
+            "--actor",
+            "hermes",
+            stdout=out,
+        )
+        result = json.loads(out.getvalue())
+        self.assertTrue(result["changed"])
+        self.assertEqual(result["entry"]["category"], "rent")
+        self.assertEqual(result["entry"]["euer_kz"], "KZ 150")
+        self.assertEqual(result["entry"]["revision"], 2)
+
+        # Hermes bot user cannot log in and audit chain remains 100% backup-valid
+        bot = User.objects.get(username="hermes")
+        self.assertFalse(bot.is_active)
+        self.assertFalse(bot.has_usable_password())
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "check.sqlite3"
+            db_path.write_bytes(connection.connection.serialize())
+            backup.validate(db_path)
+
+        # Verify categories and list JSON subcommands
+        out_cats = io.StringIO()
+        call_command("agent", "categories", stdout=out_cats)
+        cats_json = json.loads(out_cats.getvalue())
+        self.assertTrue(any(c["code"] == "rent" for c in cats_json["cost"]))

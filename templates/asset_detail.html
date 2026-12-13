@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block title %}Anlage · {{ asset.name }}{% endblock %}
+{% block content %}
+<div class="heading">
+  <div>
+    <h1>{{ asset.name }}</h1>
+    <p>{{ asset.get_category_display }} · Anschaffung {{ asset.purchase_day|date:"d.m.Y" }}{% if asset.void %} · Storniert{% endif %}</p>
+  </div>
+  <div class="actions">
+    <a class="btn" href="{% url 'assets' %}">{% icon "arrow-left" %}Alle Anlagen</a>
+    {% if asset.entry_id %}
+    <a class="btn" href="{% url 'detail' asset.entry_id %}">{% icon "receipt-text" %}Kauf-Vorgang #{{ asset.entry_id }}</a>
+    {% endif %}
+  </div>
+</div>
+
+<div class="columns">
+  <div class="stack">
+    <section class="sheet">
+      <h2>Stammdaten</h2>
+      <dl>
+        <dt>Anschaffungskosten</dt><dd class="money">{{ asset.cost_cents|eur }}</dd>
+        <dt>Betrieblicher Anteil</dt><dd>{{ asset.business_percent }} %</dd>
+        <dt>AfA-Bemessungsgrundlage</dt><dd class="money"><b>{{ asset.basis_cents|eur }}</b></dd>
+        <dt>Methode</dt><dd>{{ asset.get_method_display }}</dd>
+        <dt>Nutzungsdauer</dt><dd>{{ asset.useful_years }} Jahr{% if asset.useful_years != 1 %}e{% endif %}</dd>
+        {% if asset.disposal_day %}
+        <dt>Abgang am</dt><dd>{{ asset.disposal_day|date:"d.m.Y" }}</dd>
+        <dt>Verkaufserlös</dt><dd class="money">{{ asset.disposal_cents|default:0|eur }}</dd>
+        {% endif %}
+        {% if asset.note %}<dt>Notiz</dt><dd>{{ asset.note }}</dd>{% endif %}
+      </dl>
+    </section>
+
+    <section class="sheet">
+      <h2>Abschreibungsplan (AVEÜR)</h2>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Jahr</th>
+              <th class="right">Anfangswert</th>
+              <th class="right">Zugang</th>
+              <th class="right">AfA</th>
+              <th class="right">Abgang</th>
+              <th class="right">Endbuchwert</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for yr, row in schedule %}
+            <tr>
+              <td><b>{{ yr }}</b></td>
+              <td class="right money">{{ row.start_book|eur }}</td>
+              <td class="right money">{{ row.addition|eur }}</td>
+              <td class="right money"><b>{{ row.afa|eur }}</b></td>
+              <td class="right money">{{ row.disposal_book|eur }}</td>
+              <td class="right money">{{ row.end_book|eur }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  {% if user.is_staff and not asset.void %}
+  <div class="stack">
+    {% if not asset.disposal_day %}
+    <form method="post" class="sheet stack">
+      {% csrf_token %}
+      <h2>Anlagenabgang / Verkauf</h2>
+      <p class="hint">Bei Verkauf, Entnahme oder Verschrottung wird die AfA anteilig bis zum Abgangsmonat berechnet und der Restbuchwert ausgebucht.</p>
+      <div class="fields single">{{ disposal_form.as_div }}</div>
+      <button name="action" value="dispose" class="primary">Abgang speichern</button>
+    </form>
+    {% endif %}
+    <details class="sheet">
+      <summary>Anlage stornieren (Fehleingabe)</summary>
+      <form method="post" class="stack">
+        {% csrf_token %}
+        <p class="hint">Storniert eine irrtümlich angelegte Anlage. Ein verknüpfter Kauf-Vorgang zählt danach wieder als normale Ausgabe.</p>
+        <button name="action" value="void" class="danger">Anlage stornieren</button>
+      </form>
+    </details>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

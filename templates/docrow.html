@@ -1,0 +1,1 @@
+<a href="{% url 'assign' d.pk %}" class="line"><span class="glyph">{% icon "file-text" %}</span><span class="grow"><b>{{ d.name }}</b><small>{{ d.added|date:"d.m.Y" }} · {% if d.hidden %}Zurückgestellt{% else %}Vorgang zuordnen{% endif %}</small></span>{% icon "chevron-right" %}</a>

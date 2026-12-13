@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Einstellungen{% endblock %}
+{% block content %}
+<div class="heading"><h1>Einstellungen</h1></div>
+<div class="columns"><div class="stack">
+<section class="sheet between"><div><b>{{ user.username }}</b><small>{% if user.is_staff %}Verwaltung{% else %}Buchhaltung{% endif %}</small></div>
+{% if not demo %}<form method="post" action="{% url 'logout' %}">{% csrf_token %}<button>{% icon "log-out" %}Abmelden</button></form>{% endif %}</section>
+{% if user.is_staff %}
+<form class="sheet stack" method="post">{% csrf_token %}<h2>Betrieb</h2><div class="fields">{{ profile.as_div }}</div><p class="hint">Ein geänderter Zahlungsweg gilt als Vorschlag für neue Zahlungen. Bei der Lehrtätigkeit die mögliche Meldefrist von drei Monaten prüfen. <a href="https://www.gesetze-im-internet.de/sgb_6/__190a.html" rel="noreferrer" target="_blank">§ 190a SGB VI ↗</a></p>
+<button name="action" value="profile" class="primary">Änderungen speichern</button></form>
+<form id="steuerprofil" class="sheet stack" method="post">{% csrf_token %}<h2>{% icon "file-text" %}Steuer- & Rechnungsprofil</h2>
+<p class="hint">Diese Angaben erscheinen als Absender auf deinen Rechnungen und steuern die Prüfung der Kleinunternehmergrenzen (§ 19 UStG).</p>
+<div class="fields">{{ tax_form.as_div }}</div>
+<button name="action" value="tax_profile" class="primary">Steuerprofil speichern</button></form>
+{% if hidden %}<section class="sheet"><h2>Zurückgestellte Belege</h2>{% for d in hidden %}{% include "docrow.html" %}{% endfor %}</section>{% endif %}
+{% if not demo %}
+<section class="sheet stack"><h2>Benutzerkonten</h2>{% for u in users %}<div class="between"><b>{{ u.username }}</b><span>{% if u.is_staff %}Verwaltung{% else %}Buchhaltung{% endif %}</span></div>{% endfor %}
+{% if users|length < 2 %}<details {% if account.errors %}open{% endif %}><summary>Zweites Konto einrichten</summary><form method="post" class="stack">{% csrf_token %}<p>Kann Belege und Zahlungen erfassen sowie Betriebsdaten ansehen. Korrekturen und Sicherungen bleiben der Verwaltung vorbehalten.</p>{{ account.as_div }}<button name="action" value="account">Konto anlegen</button></form></details>{% endif %}</section>
+{% endif %}{% endif %}
+{% if not demo %}<details class="sheet" {% if pwd.errors %}open{% endif %}><summary>Eigenes Passwort ändern</summary><form class="stack" method="post">{% csrf_token %}{{ pwd.as_div }}<button name="action" value="password">Passwort speichern</button></form></details>{% endif %}
+</div>
+{% if user.is_staff %}<section id="backup" class="sheet stack"><h2>{% icon "shield-check" %}Datensicherung</h2>
+{% if safety.stale %}<p class="alert warning">{% icon "circle-alert" %}{{ safety.error }}</p>{% endif %}
+<dl class="backup-times">
+  <dt>Geprüfte Kopie</dt><dd>{{ safety.last|date:"d.m.Y, H:i"|default:"Keine bestätigt" }}</dd>
+  <dt>Letzter Versuch</dt><dd>{{ safety.attempt|date:"d.m.Y, H:i"|default:"Noch keiner" }}</dd>
+  <dt>Lokale Rückspielprobe</dt><dd>{{ safety.probe|date:"d.m.Y, H:i"|default:"Keine bestätigt" }}{% if safety.probe and not safety.probe_current %}<small>Frühere Kopie</small>{% endif %}</dd>
+</dl>
+{% if safety.name %}<small>{{ safety.name }}</small>{% endif %}
+<p>Bei laufender Anwendung wird täglich verschlüsselt gesichert. Jede Kopie wird entschlüsselt und geprüft.</p>
+<form method="post" class="stack" action="{% url 'backup' %}">{% csrf_token %}
+<button class="primary wide">{% icon "shield-check" %}Jetzt sichern & prüfen</button>
+{% if safety.valid %}<button name="action" value="probe">{% icon "archive-restore" %}Rückspielprobe starten</button>{% endif %}
+</form>
+<p class="hint">Die Probe öffnet eine Kopie in einem temporären Ordner und prüft Daten, Historie und Verwaltungskonto. Der laufende Bestand bleibt unverändert. Die Anmeldung und den Start auf einem anderen Gerät separat testen.</p>
+<div><b>Sicherungsordner</b><small>{{ folder }}</small></div>
+<div><b>Schlüssel ab der ersten Sicherung</b><small>{{ keypath }}</small></div>
+<p class="hint">{% if safety.local %}Die Sicherung liegt auf demselben Gerät. {% endif %}Kopiere die Sicherung auf ein unabhängiges Medium. Bewahre den Schlüssel getrennt auf. Ohne ihn ist keine Wiederherstellung möglich.</p>
+</section>{% endif %}</div>
+{% endblock %}

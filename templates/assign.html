@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Beleg zuordnen{% endblock %}
+{% block content %}<div class="heading"><h1>Beleg zuordnen</h1></div>
+<div class="duo">{% include "document.html" %}
+<section class="sheet stack"><h2>Zu welchem Vorgang gehört der Beleg?</h2>
+<a class="btn primary" href="{% url 'new' %}?doc={{ doc.pk }}">{% icon "plus" %}Neuer Vorgang</a>
+{% if items %}<hr><form method="post" class="stack">{% csrf_token %}<label for="entry">Bestehenden Vorgang auswählen</label><select required name="entry" id="entry"><option value="">Bitte auswählen</option>{% for e in items %}<option value="{{ e.pk }}">{{ e.day|date:"d.m.y" }} · {{ e.title }} · {{ e.cents|eur }} · #{{ e.id }}</option>{% endfor %}</select>
+<button>Zuordnen</button></form>{% endif %}
+{% if user.is_staff %}<form method="post">{% csrf_token %}<button name="action" value="hide">{% if doc.hidden %}Zurück in den Eingang{% else %}Zurückstellen{% endif %}</button></form>{% endif %}
+<a class="link" href="{% url 'journal' %}">Später prüfen</a></section></div>{% endblock %}

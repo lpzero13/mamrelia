@@ -1,0 +1,158 @@
+{% extends "base.html" %}
+{% block title %}Jahr {{ year }}{% endblock %}
+{% block content %}
+<div class="heading">
+  <div><h1>EÜR & Jahresübersicht</h1><p>Zahlungsjahr {{ year }} · Einnahmen-Überschussrechnung inkl. AfA & Anlagen</p></div>
+  <div class="actions">
+    <form method="get" class="actions"><select name="jahr" aria-label="Jahr">{% for y in years %}<option {% if y == year %}selected{% endif %}>{{ y }}</option>{% endfor %}</select><button>Anzeigen</button></form>
+    {% if user.is_staff %}
+    <a class="btn" href="{% url 'tax_forecast' %}?jahr={{ year }}">{% icon "trending-up" %}Steuerprognose</a>
+    <a class="btn" href="{% url 'export' year %}">{% icon "download" %}Zahlungen CSV</a>
+    <a class="btn primary" href="{% url 'year_export_zip' year %}">{% icon "download" %}Komplett-Paket (ZIP)</a>
+    {% endif %}
+  </div>
+</div>
+
+{% if not has_payments and not euer.afa_cents %}<p class="alert">{% icon "inbox" %}Noch keine Zahlungen für {{ year }} erfasst.</p>{% endif %}
+
+<div class="columns">
+  <section class="sheet">
+    <div class="between"><h2>EÜR-Ergebnis {{ year }}</h2><span class="chip">{% if latest_snapshot and not snapshot_changed %}Abgeschlossen v{{ latest_snapshot.version }}{% else %}Vorläufig{% endif %}</span></div>
+    <dl>
+      <dt>Betriebseinnahmen (Zahlungen)</dt><dd class="money">{{ euer.income_cents|eur }}</dd>
+      {% if euer.exempt_in_cents %}<dt>Abzgl. steuerfreie Einnahmen (KZ 240)</dt><dd class="money">−{{ euer.exempt_in_cents|eur }}</dd>{% endif %}
+      {% if euer.disposal_proceeds_cents %}<dt>Anlagenverkäufe (Erlös)</dt><dd class="money">{{ euer.disposal_proceeds_cents|eur }}</dd>{% endif %}
+      <dt>Laufende Betriebsausgaben</dt><dd class="money">{{ euer.operating_cost_cents|eur }}</dd>
+      {% if euer.afa_cents %}<dt>Abschreibungen (AfA / GWG)</dt><dd class="money">{{ euer.afa_cents|eur }}</dd>{% endif %}
+      {% if euer.disposal_book_cents %}<dt>Restbuchwert Anlagenabgang</dt><dd class="money">{{ euer.disposal_book_cents|eur }}</dd>{% endif %}
+    </dl>
+    <hr><div class="between total"><b>Vorläufiger EÜR-Gewinn</b><strong class="money">{{ euer.profit_cents|eur }}</strong></div>
+    <small>Reiner Zahlungssaldo {{ year }}: <span class="money">{{ sums.profit|eur }}</span> · Vorjahr (Zahlungen): <span class="money">{{ prev.profit|eur }}</span></small>
+    {% if euer.excluded_year_cents %}<small>Hinweis: <span class="money">{{ euer.excluded_year_cents|eur }}</span> aktivierte Anlagenkäufe werden über die AfA statt als Sofortausgabe berücksichtigt.</small>{% endif %}
+    <details><summary>Summen je Kategorie</summary><dl>{% for name,n in groups %}<dt>{{ name }}</dt><dd class="money">{{ n|eur }}</dd>{% endfor %}</dl></details>
+  </section>
+
+  <div class="stack">
+    <section class="sheet">
+      <h2>Private Geldbewegungen</h2>
+      <dl><dt>Einlagen (KZ 123)</dt><dd class="money">{{ sums.deposit|eur }}</dd><dt>Entnahmen (KZ 122)</dt><dd class="money">{{ sums.draw|eur }}</dd></dl>
+      <p class="hint">Gewinnneutral (beeinflusst die Einkommensteuer nicht). In der Anlage EÜR nur erforderlich, falls betriebliche Schuldzinsen über 2.050 €/Jahr geltend gemacht werden (§ 4 Abs. 4a EStG) oder zur Kontrolle privater Zahlungen.</p>
+    </section>
+
+    <section class="sheet stack" id="ust">
+      <div class="between"><h2>Umsatzsteuer (§ 19 UStG)</h2><span class="chip {% if vat_check.level == 'danger' %}danger-chip{% elif vat_check.level == 'warning' %}amber{% endif %}">{{ vat_check.status_label }}</span></div>
+      <p>{{ vat_check.headline }}</p>
+      {% if vat_check.status == "small_business" %}
+      <progress class="meter {{ vat_check.level }}" value="{{ vat_check.pct_of_prior_limit }}" max="100" aria-label="Auslastung {{ vat_check.meter_label }}"></progress>
+      <dl>
+        <dt>Bezahlter Umsatz {{ year }}</dt><dd class="money">{{ vat_check.current_year_cents|eur }}</dd>
+        <dt>Inkl. offene Forderungen</dt><dd class="money">{{ vat_check.projected_cents|eur }}</dd>
+        <dt>Maßgebliche Grenze</dt><dd>{{ vat_check.meter_label }}</dd>
+      </dl>
+      {% endif %}
+      <a class="link" href="{% url 'prefs' %}#steuerprofil">Steuerprofil bearbeiten {% icon "arrow-right" %}</a>
+    </section>
+  </div>
+</div>
+
+<section class="sheet">
+  <div class="between">
+    <h2>Anlage EÜR {{ year }} · Übertragungshilfe</h2>
+    <span class="chip neutral">Interne Zuordnung</span>
+  </div>
+  <p class="hint">Die Kennzahlen dienen als strukturierte Übertragungshilfe für ELSTER / Steuersoftware. Maßgeblich bleiben die amtlichen Vordrucke.</p>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th>Abschnitt</th><th>Hinweis</th><th>Position</th><th class="right">Betrag</th></tr></thead>
+      <tbody>
+        {% for row in euer.euer_lines %}
+        <tr><td>{{ row.section }}</td><td><span class="chip neutral">{{ row.code }}</span></td><td>{{ row.label }}</td><td class="right money"><b>{{ row.cents|eur }}</b></td></tr>
+        {% empty %}
+        <tr><td colspan="4" class="muted">Noch keine steuerwirksamen Posten in {{ year }}.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="sheet" id="aveuer">
+  <div class="between">
+    <h2>Anlagenverzeichnis (AVEÜR) {{ year }}</h2>
+    <a class="link" href="{% url 'assets' %}">Anlagen verwalten {% icon "arrow-right" %}</a>
+  </div>
+  {% if euer.aveuer_rows %}
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Anlage</th>
+          <th>Anschaffung</th>
+          <th class="right">Anfangswert</th>
+          <th class="right">Zugang</th>
+          <th class="right">AfA {{ year }}</th>
+          <th class="right">Endbuchwert</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for a in euer.aveuer_rows %}
+        <tr>
+          <td><a class="link" href="{% url 'asset_detail' a.id %}">{{ a.name }}</a><small>{{ a.method_label }}</small></td>
+          <td>{{ a.purchase_day|date:"d.m.Y" }}</td>
+          <td class="right money">{{ a.start_book_cents|eur }}</td>
+          <td class="right money">{{ a.addition_cents|eur }}</td>
+          <td class="right money"><b>{{ a.afa_cents|eur }}</b></td>
+          <td class="right money">{{ a.end_book_cents|eur }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="empty">{% icon "building-2" %}Keine aktiven Anlagen in {{ year }}.</p>
+  {% endif %}
+</section>
+
+<section class="sheet stack" id="abschluss">
+  <div class="between">
+    <h2>Jahresabschluss {{ year }}</h2>
+    {% if latest_snapshot %}
+      {% if snapshot_changed %}
+      <span class="chip amber">Nachträglich geändert (seit v{{ latest_snapshot.version }})</span>
+      {% else %}
+      <span class="chip">Festgeschrieben · v{{ latest_snapshot.version }}</span>
+      {% endif %}
+    {% else %}
+      <span class="chip neutral">Noch offen</span>
+    {% endif %}
+  </div>
+  <div class="check-strip">
+    <span class="chip {% if checklist.missing_proof_count %}amber{% endif %}">{{ checklist.missing_proof_count }} fehlende Nachweise ({{ year }})</span>
+    <span class="chip {% if checklist.draft_invoices_count %}amber{% endif %}">{{ checklist.draft_invoices_count }} Rechnungsentwürfe</span>
+    <span class="chip {% if checklist.vat_unknown %}amber{% endif %}">Steuerstatus: {% if checklist.vat_unknown %}Ungeklärt{% else %}Hinterlegt{% endif %}</span>
+  </div>
+  {% if latest_snapshot %}
+  <p class="hint">Letzter Stand: Version {{ latest_snapshot.version }} vom {{ latest_snapshot.created|date:"d.m.Y, H:i" }} ({{ latest_snapshot.actor.username }}) · Prüfsumme <code>{{ latest_snapshot.fingerprint|slice:":16" }}…</code>{% if latest_snapshot.note %} · {{ latest_snapshot.note }}{% endif %}</p>
+  {% endif %}
+  {% if user.is_staff %}
+  <form method="post" action="{% url 'year_close' year %}" class="inline-pay">
+    {% csrf_token %}
+    <label class="grow">Abschlussnotiz (optional)<input name="note" maxlength="400" placeholder="z. B. Für Steuererklärung geprüft und übertragen"></label>
+    <button class="primary">{% icon "shield-check" %}{% if latest_snapshot %}Neue Version festschreiben{% else %}Jahr {{ year }} festschreiben{% endif %}</button>
+  </form>
+  {% endif %}
+</section>
+
+<div class="columns reverse">
+  <section class="sheet">
+    <h2>Monatsprüfung</h2><small>Stand heute für offene Posten und fehlende Nachweise, gruppiert nach Belegdatum. Der Gewinn folgt dem Zahlungsdatum.</small>
+    {% for d,t,missing,unpaid in review %}<a href="?jahr={{ year }}&amp;monat={{ d.month }}#liste" class="line"><span class="grow"><b>{{ d|date:"F" }}</b><small>{{ missing }} ohne Nachweis · {{ unpaid }} offen</small></span><b class="money">{{ t.profit|eur }}</b>{% icon "chevron-right" %}</a>{% endfor %}
+  </section>
+  <section class="sheet" id="liste">
+    <div class="between"><h2>Zahlungen {% if month %}· {{ selected_month|date:"F" }}{% endif %}</h2>{% if month %}<a class="link" href="?jahr={{ year }}#liste">Ganzes Jahr</a>{% endif %}</div>
+    {% if month %}<small>Der Monatsfilter gilt nur für diese Liste. Die Summen oben zeigen das ganze Jahr.</small>{% endif %}
+    {% for e,p,n,effects in lines %}
+    <a class="line" href="{% url 'detail' e.pk %}"><span class="grow"><b>{{ e.title }}</b><small>{{ p.day|date:"d.m.Y" }} · {{ e.category_name }} · {{ p.get_account_display }}</small></span><span class="right"><b class="money">{{ n|eur }}</b><small>{{ e.get_kind_display }}</small></span>{% icon "chevron-right" %}</a>
+    {% empty %}<p class="empty">Keine Zahlungen in diesem Zeitraum.</p>{% endfor %}
+  </section>
+</div>
+{% endblock %}

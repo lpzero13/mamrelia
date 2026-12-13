@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}Übersicht{% endblock %}
+{% block content %}
+<div class="heading">
+  <div><h1>Übersicht</h1><p>{{ profile.name }} <span class="sep">·</span> {{ today|date:"l, j. F Y" }}</p></div>
+  {% include "actions.html" %}
+</div>
+{% if reminder and user.is_staff %}<a href="{% url 'prefs' %}" class="alert warning">{% icon "calendar-days" %}Wiedervorlage zur Rentenversicherung prüfen {% icon "arrow-right" %}</a>{% endif %}
+<div class="overview">
+  <a class="balance" href="{% url 'year' %}?jahr={{ year }}" aria-label="Berechnung für {{ year }} ansehen">
+    <div class="caption">Vorläufiger EÜR-Gewinn <span>{{ year }}</span>{% icon "arrow-up-right" %}</div>
+    {% if has_payments %}
+    <div class="big money {% if euer.profit_cents > 9999999 or euer.profit_cents < -9999999 %}large-amount{% endif %}">{{ euer.profit_cents|eur }}</div>
+    <div class="flow">
+      <div><span class="direction">{% icon "arrow-down-left" %}</span><div>Einnahmen (bezahlt)<strong class="money">{{ euer.total_income_cents|eur }}</strong></div></div>
+      <div><span class="direction out">{% icon "arrow-up-right" %}</span><div>Ausgaben{% if euer.afa_cents %} (inkl. {{ euer.afa_cents|eur }} AfA){% endif %}<strong class="money">{{ euer.total_cost_cents|eur }}</strong></div></div>
+    </div>
+    {% else %}
+    <h2>Noch keine Zahlungen</h2><p>Hier siehst du dein Ergebnis, sobald du Zahlungen für {{ year }} erfasst hast.</p>
+    {% endif %}
+  </a>
+  <section class="sheet chart">
+    <div class="between">
+      <h2>Jahresverlauf</h2>
+      <form class="period" method="get">{% icon "calendar-days" %}<select name="jahr" aria-label="Jahr für Gewinn und Verlauf">{% for y in years %}<option {% if y == year %}selected{% endif %}>{{ y }}</option>{% endfor %}</select>{% icon "chevron-down" %}<noscript><button>Anzeigen</button></noscript></form>
+    </div>
+    <div class="legend"><span>Einnahmen</span><span>Ausgaben</span></div>
+    {% if has_payments %}
+    <div class="plot">
+      <div class="scale" aria-hidden="true">{% for n in ticks %}<div>{{ n }} €</div>{% endfor %}</div>
+      <div class="months">
+      {% for m in bars %}
+        {% if m.future %}<div class="bar future"><span>{{ m.label }}</span></div>{% else %}
+        <a class="bar" href="{% url 'year' %}?jahr={{ year }}&amp;monat={{ m.date.month }}#liste" aria-label="{{ m.date|date:'F Y' }} · Einnahmen {{ m.income|eur }} · Ausgaben {{ m.cost|eur }} · Zahlungen ansehen">
+          <svg aria-hidden="true" viewBox="0 0 32 100" preserveAspectRatio="none">
+            <g transform="translate(0 100) scale(1 -1)">
+              <rect class="revenue" x="1" width="13" height="{{ m.in_height }}" rx="3" ry="2.5"/>
+              <rect class="expense" x="17" width="13" height="{{ m.out_height }}" rx="3" ry="2.5"/>
+            </g>
+          </svg>
+          <span>{{ m.label }}</span>
+          <div class="tip" aria-hidden="true"><b>{{ m.date|date:"F Y" }}</b><div>Einnahmen<b>{{ m.income|eur }}</b></div><div>Ausgaben<b>{{ m.cost|eur }}</b></div><div>Gewinn<b>{{ m.profit|eur }}</b></div></div>
+        </a>
+        {% endif %}
+      {% endfor %}
+      </div>
+    </div>
+    <div class="masked">{% icon "eye-off" %}Verlauf ausgeblendet</div>
+    {% else %}<div class="empty">{% icon "chart-column" %}Keine Zahlungen im ausgewählten Jahr.</div>{% endif %}
+  </section>
+</div>
+<div class="dashboard">
+  <section class="sheet latest">
+    <div class="between"><h2>Zuletzt erfasst</h2><a class="link" href="{% url 'journal' %}">Alle anzeigen {% icon "arrow-right" %}</a></div>
+    {% for e in recent %}{% include "row.html" %}{% empty %}
+    <div class="empty start">{% icon "receipt-text" %}<b>Dein erster Vorgang</b><p>Starte mit einer Einnahme oder Ausgabe. Den Beleg kannst du auch später hinzufügen.</p>
+    <div class="actions"><a class="btn" href="{% url 'new' %}?art=income">Einnahme</a><a class="btn" href="{% url 'new' %}">Ausgabe</a></div></div>{% endfor %}
+  </section>
+  <div class="stack watch">
+    <section class="sheet tasks">
+      <div class="between"><h2>Zu prüfen {% if count %}<span class="chip amber">{{ count }}</span>{% endif %}</h2><span class="today">Stand heute</span></div>
+      <a href="{% url 'journal' %}?filter=missing"><span class="glyph warm">{% icon "file-text" %}</span><span class="grow">Fehlende Nachweise</span><b>{{ no_proof|length }}</b>{% icon "chevron-right" %}</a>
+      <a href="{% url 'journal' %}?filter=inbox"><span class="glyph lilac">{% icon "inbox" %}</span><span class="grow">Belege im Eingang</span><b>{{ pending|length }}</b>{% icon "chevron-right" %}</a>
+      <a href="{% url 'journal' %}?filter=due"><span class="glyph">{% icon "repeat-2" %}</span><span class="grow">Fällige Vorlagen</span><b>{{ recurring|length }}</b>{% icon "chevron-right" %}</a>
+    </section>
+    <a class="sheet outstanding" href="{% url 'open' %}">
+      <div class="between"><h2>Offene Posten <span class="chip">{{ open_items|length }}</span></h2>{% icon "arrow-up-right" %}</div>
+      {% if open_items %}
+      <div class="open-values">
+        <div><small>Noch zu erhalten</small><strong class="money">{{ incoming|eur }}</strong></div>
+        <div><small>Noch zu zahlen</small><strong class="money">{{ outgoing|eur }}</strong></div>
+      </div>
+      {% if overdue %}<small class="attention">{{ overdue }} überfällig</small>{% endif %}
+      {% else %}<div class="empty">{% icon "circle-check" %}Keine offenen Zahlungen</div>{% endif %}
+    </a>
+  </div>
+</div>
+{% if user.is_staff %}<a class="safety {% if safety.stale %}attention{% endif %}" href="{% url 'prefs' %}#backup">{% if safety.stale %}{% icon "circle-alert" %}Sicherung · {{ safety.error }}{% else %}{% icon "shield-check" %}Sicherung geprüft am {{ safety.last|date:"d.m.Y, H:i" }}{% endif %}{% icon "chevron-right" %}</a>{% endif %}
+{% endblock %}

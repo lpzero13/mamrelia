@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}{% if profile %}Einrichtung{% else %}Anmelden{% endif %}{% endblock %}
+{% block content %}
+<div class="welcome {% if not profile %}slim{% endif %}">
+<div class="intro"><span class="glyph">{% icon "flower-2" %}</span><h1>{% if profile %}Willkommen bei Mamrelia{% else %}Willkommen zurück{% endif %}</h1>
+<p>{% if profile %}Richte deinen Betrieb und das erste Konto für die Verwaltung ein. Die Daten bleiben auf diesem Rechner.{% else %}Melde dich für deine Buchhaltung an.{% endif %}</p></div>
+{% if locked %}<p class="alert">Zu viele Versuche. Bitte in zwei Minuten erneut anmelden.</p>
+{% else %}
+<form method="post" class="sheet stack">{% csrf_token %}
+{% if profile %}<h2>Dein Betrieb</h2><div class="fields">{{ profile.as_div }}</div>
+<p class="hint">Bei selbständiger Lehrtätigkeit die Rentenversicherung frühzeitig klären. Eine Meldung kann innerhalb von drei Monaten ab Tätigkeitsbeginn erforderlich sein. <a href="https://www.gesetze-im-internet.de/sgb_6/__190a.html" rel="noreferrer" target="_blank">§ 190a SGB VI ↗</a></p>
+<hr><h2>Dein Zugang</h2>{% endif %}
+<div class="fields {% if not profile %}single{% endif %}">{{ form.as_div }}</div>
+<button class="primary">{% if profile %}Einrichtung abschließen{% else %}Anmelden{% endif %}{% icon "arrow-right" %}</button>
+</form>{% endif %}</div>
+{% endblock %}

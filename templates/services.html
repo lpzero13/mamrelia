@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Leistungsstamm{% endblock %}
+{% block content %}
+<div class="heading">
+  <div>
+    <h1>Leistungsstamm</h1>
+    <p>Typische Kurse, Stunden und Honorare als Vorlage für Rechnungspositionen.</p>
+  </div>
+  <div class="actions">
+    <a class="btn" href="{% url 'invoices' %}">{% icon "arrow-left" %}Rechnungen</a>
+    <a class="btn" href="{% url 'customers' %}">{% icon "circle-user-round" %}Kunden</a>
+  </div>
+</div>
+
+<div class="columns">
+  <section class="sheet">
+    <h2>Gespeicherte Leistungen ({{ items|length }})</h2>
+    {% for s in items %}
+    <a href="{% url 'service_edit' s.pk %}" class="line {% if not s.active %}muted{% endif %}">
+      <span class="glyph">{% icon "layers" %}</span>
+      <span class="grow">
+        <b>{{ s.title }}</b>
+        <small>{{ s.unit }}{% if s.description %} · {{ s.description }}{% endif %}</small>
+      </span>
+      <span class="right">
+        <b class="money">{{ s.unit_cents|eur }}</b>
+        {% if not s.active %}<small>Archiviert</small>{% endif %}
+      </span>
+      {% icon "chevron-right" %}
+    </a>
+    {% empty %}
+    <div class="empty">{% icon "layers" %}Noch keine Leistungen hinterlegt.</div>
+    {% endfor %}
+  </section>
+
+  <form method="post" class="sheet stack">
+    {% csrf_token %}
+    <h2>{% if obj %}Leistung bearbeiten{% else %}Neue Leistung{% endif %}</h2>
+    <div class="fields single">{{ form.as_div }}</div>
+    <div class="actions">
+      <button class="primary">Speichern</button>
+      {% if obj %}<a class="btn" href="{% url 'services' %}">Abbrechen</a>{% endif %}
+    </div>
+  </form>
+</div>
+{% endblock %}

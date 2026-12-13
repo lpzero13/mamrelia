@@ -1,0 +1,30 @@
+services:
+  mamrelia:
+    build: .
+    container_name: mamrelia
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8741:8741"
+    environment:
+      MAMRELIA_HOME: /data
+      MAMRELIA_BACKUPS: /backups
+      MAMRELIA_HOST: "0.0.0.0"
+      MAMRELIA_DEMO: "0"
+      # Hostnamen für Caddy Reverse Proxy (kommagetrennt, ohne http/https)
+      MAMRELIA_HOSTS: "${MAMRELIA_HOSTS:-mamrelia.home,euer.home}"
+      # Auf "1" setzen, sobald Caddy per HTTPS (z. B. tls internal) ausliefert
+      MAMRELIA_HTTPS: "${MAMRELIA_HTTPS:-0}"
+    volumes:
+      # Named Volumes übernehmen automatisch UID 1000 (mamrelia) ohne manuelles chown.
+      # Alternativ Bind-Mounts (./data:/data) nach `chown -R 1000:1000 data backups`.
+      - mamrelia_data:/data
+      - mamrelia_backups:/backups
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  mamrelia_data:
+  mamrelia_backups:
