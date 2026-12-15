@@ -18,6 +18,7 @@ urlpatterns = [
     path("datei/<int:pk>/zuordnen/", v.assign, name="assign"),
     path("datei/<int:pk>/loesen/", v.unlink_document, name="unlink"),
     path("neu/", v.edit, name="new"),
+    path("beleg-auslesen/", v.extract_receipt, name="extract_receipt"),
     path("vorgang/<int:pk>/", v.detail, name="detail"),
     path("vorgang/<int:pk>/aendern/", v.edit, name="edit"),
     path("vorgang/<int:pk>/storno/", v.cancel, name="cancel"),

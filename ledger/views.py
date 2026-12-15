@@ -1,3 +1,4 @@
+import contextlib
 import csv
 import hashlib
 import uuid
@@ -20,6 +21,7 @@ from django.views.decorators.http import require_POST
 from . import backup
 from .domain import entries, pay, preview, record, repeated, report, store_file
 from .euer import euer_report, year_checklist
+from .extract import extract_receipt_data
 from .forms import AccountForm, EntryForm, PaymentForm, ProfileForm
 from .forms_extra import RefundForm, TaxProfileForm
 from .invoicing import get_tax_profile, kleinunternehmer_check
@@ -388,12 +390,25 @@ def unlink_document(request, pk):
     return redirect("assign", pk=doc.pk)
 
 
+@require_POST
+def extract_receipt(request):
+    uploaded = request.FILES.get("file")
+    if not uploaded:
+        return JsonResponse({"ok": False, "warning": "Keine Datei ausgewählt."}, status=400)
+    if uploaded.size > 12 * 1024 * 1024:
+        return JsonResponse({"ok": False, "warning": "Datei ist größer als 12 MB."}, status=400)
+    result = extract_receipt_data(uploaded.read(), uploaded.name)
+    return JsonResponse(result)
+
+
 def edit(request, pk=None):
     if pk:
         staff(request)
     obj = get_object_or_404(Entry, pk=pk, void=False) if pk else None
     doc_id = number(request.GET.get("doc")) if not pk else 0
     doc = get_object_or_404(Document.objects.defer("content"), pk=doc_id) if doc_id else None
+    if doc and doc.hidden:
+        staff(request)
     if doc and doc.entry_id:
         return redirect("detail", pk=doc.entry_id)
     copy_id = number(request.GET.get("copy")) if not pk else 0
@@ -409,6 +424,7 @@ def edit(request, pk=None):
         "category": "rent",
         "paid_on": today,
     }
+    extracted = None
     if obj or source:
         origin = obj or source
         initial.update(kind=origin.kind, category=origin.category, amount=amount(origin.cents))
@@ -420,6 +436,21 @@ def edit(request, pk=None):
             )
     elif request.GET.get("art") == "income":
         initial.update(kind="income", category="course")
+    elif doc and request.method == "GET":
+        doc_full = Document.objects.only("content", "name").get(pk=doc.pk)
+        extracted = extract_receipt_data(bytes(doc_full.content), doc_full.name)
+        ext_fields = extracted.get("fields") or {}
+        if ext_fields.get("kind") in CATEGORIES:
+            initial["kind"] = ext_fields["kind"]
+        if ext_fields.get("category") in CATEGORIES.get(initial["kind"], {}):
+            initial["category"] = ext_fields["category"]
+        for key in ("amount", "partner", "title", "reference"):
+            if ext_fields.get(key):
+                initial[key] = ext_fields[key]
+        for key in ("day", "service_day", "due"):
+            if ext_fields.get(key):
+                with contextlib.suppress(ValueError):
+                    initial[key] = date.fromisoformat(ext_fields[key])
     form = EntryForm(request.POST or None, initial=initial, instance=obj)
     duplicate = None
     if request.method == "POST" and form.is_valid():
@@ -506,6 +537,7 @@ def edit(request, pk=None):
             "extended_categories": EXTENDED_CATEGORIES,
             "euer_meta": EUER_CATEGORY_META,
             "monthly": monthly,
+            "extracted": extracted,
         },
     )
 

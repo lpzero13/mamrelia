@@ -38,11 +38,11 @@ Der Browser hält nur Einstellungen zur Darstellung und Cookies. Die Datenbank i
 | [manage.py](../manage.py) | Django-Verwaltungsbefehle und Tests | Liest dieselben Einstellungen wie die App |
 | [settings.py](../mamrelia/settings.py) | Datenverzeichnis, Sitzungsgeheimnis, Datenbank, Sprache, Middleware, Authentifizierung, Uploadgrenzen | Schon der Modulimport hat Dateisystemwirkungen |
 | [middleware.py](../mamrelia/middleware.py) | Seitenzugriff, Cache- und Inhaltsrichtlinien, globale Templatevariablen | Ergänzt Django-eigene CSRF-, Sitzungs- und Klickschutzmechanismen |
-| [urls.py](../mamrelia/urls.py) | 43 benannte URL-Muster | Mehrere URLs teilen sich eine View mit unterschiedlichen Parametern |
+| [urls.py](../mamrelia/urls.py) | 44 benannte URL-Muster | Mehrere URLs teilen sich eine View mit unterschiedlichen Parametern |
 | [models.py](../ledger/models.py) | Modelle (`Business`, `Entry`, `Payment`, `Document`, `Audit`, `TaxProfile`, `Customer`, `ServiceItem`, `Invoice`, `InvoiceLine`, `Asset`, `YearSnapshot`), Codes, Bedingungen | Konkrete Spalten und Werte sind auch Teil der Sicherungsprüfung |
 | [forms.py](../ledger/forms.py), [forms_extra.py](../ledger/forms_extra.py) | Datumsfelder, Geldparser, Plausibilität, Konto-, Profil-, Rechnungs-, Anlagen- und Erstattungsformulare | Kategorien müssen sowohl angezeigt als auch persistiert werden |
 | [views.py](../ledger/views.py), [views_invoicing.py](../ledger/views_invoicing.py), [views_euer.py](../ledger/views_euer.py) | HTTP-Abläufe, Rollenprüfung, Transaktionen, Rechnungen, Anlagen, EÜR, Live-Steuerprognose und Export | Schlanke Adapter für die fachlichen Dienste |
-| [domain.py](../ledger/domain.py), [invoicing.py](../ledger/invoicing.py), [pdf.py](../ledger/pdf.py), [euer.py](../ledger/euer.py), [income_tax.py](../ledger/income_tax.py) | Zahlungsprüfung, Jahresberechnung, lokale PDF-Erzeugung, §-19-Prüfung, AfA/AVEÜR, EÜR, zustandslose §-32a-EStG-Prognose und ZIP-Export | Reine Python-Standardbibliothek + Django-ORM ohne externe PDF-Dienste |
+| [domain.py](../ledger/domain.py), [extract.py](../ledger/extract.py), [invoicing.py](../ledger/invoicing.py), [pdf.py](../ledger/pdf.py), [euer.py](../ledger/euer.py), [income_tax.py](../ledger/income_tax.py) | Zahlungsprüfung, 3-stufige Belegerkennung (ZUGFeRD/XRechnung-XML, PDF-Text, lokales OCR + Partner-Gedächtnis), Jahresberechnung, lokale PDF-Erzeugung, §-19-Prüfung, AfA/AVEÜR, EÜR, zustandslose §-32a-EStG-Prognose und ZIP-Export | Lokale Verarbeitung ohne externe Cloud-APIs; Originalbytes bleiben unverändert |
 | [backup.py](../ledger/backup.py) | SQLite-Kopie, Verschlüsselung, Prüfung, Wiederherstellung, Probe und Erfolgsnachweis | Kennt konkrete Tabellen-, Spalten-, Trigger- und Aktionsnamen |
 | [demo.py](../ledger/demo.py) | Beispieldatensatz in einer frischen Demo | Erstellt Verwaltungskonto, Buchungen, Steuerprofil, Kunden, Leistungen, offene Rechnung und Anlage |
 | [ui.py](../ledger/templatetags/ui.py) | Deutsche Betragsdarstellung und Einbettung lokaler SVG-Symbole | Als globale Templatebibliothek registriert |
@@ -77,7 +77,8 @@ B = angemeldetes Buchhaltungskonto oder Verwaltung. V = nur Verwaltung über `is
 | `image` | `/datei/<pk>/bild/` | B · neu erzeugte Bildvorschau, andere Typen liefern 404 |
 | `assign` | `/datei/<pk>/zuordnen/` | B · einem Vorgang zuordnen. V · zurückstellen oder zurückholen |
 | `unlink` | `/datei/<pk>/loesen/` | V · POST mit Bezug, Revision und Korrekturgrund |
-| `new` | `/neu/` | B · neuer Vorgang, optional mit Original, Kopie oder monatlicher Vorlage |
+| `new` | `/neu/` | B · neuer Vorgang, optional mit Original, automatischer Vorbelegung aus Eingangsdokument (`?doc=`), Kopie oder monatlicher Vorlage |
+| `extract_receipt` | `/beleg-auslesen/` | B · POST mit CSRF liest hochgeladene Datei (ZUGFeRD/XRechnung-XML, PDF-Text oder lokales OCR) lokal aus und liefert reine Formularvorschläge ohne Speicherung |
 | `detail` | `/vorgang/<pk>/` | B · aktuell zugeordnete Daten, Historie, POST für Zahlungen |
 | `edit` | `/vorgang/<pk>/aendern/` | V · bestehende Daten mit Begründung ändern |
 | `cancel` | `/vorgang/<pk>/storno/` | V · POST für Fehlzahlung oder Vorgang ohne aktive Zahlungen |

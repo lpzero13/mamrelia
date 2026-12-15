@@ -125,6 +125,22 @@
     kind.onchange = update;
     category.onchange = updateHint;
     if (showAll) showAll.onchange = update;
+    byId('entry')?.addEventListener('mamrelia:apply-category', event => {
+      const detail = event.detail || {};
+      if (detail.kind && detail.kind in stdGroups) kind.value = detail.kind;
+      const ext = extGroups[kind.value] || {};
+      if (detail.category && showAll && detail.category in ext) showAll.checked = true;
+      update();
+      if (detail.category) {
+        for (const opt of category.options) {
+          if (opt.value === detail.category) {
+            category.value = detail.category;
+            break;
+          }
+        }
+      }
+      updateHint();
+    });
     update();
     const box = byId('id_pay_now');
     if (box) {
@@ -140,17 +156,137 @@
     zone.ondrop = event => {
       event.preventDefault();
       zone.classList.remove('over');
-      if(event.dataTransfer.files.length === 1) file.files = event.dataTransfer.files;
+      if (event.dataTransfer.files.length === 1) {
+        file.files = event.dataTransfer.files;
+        file.dispatchEvent(new Event('change'));
+      }
     };
-    byId('camera').onclick = () => {
-      file.setAttribute('capture', 'environment');
-      file.setAttribute('accept','image/jpeg,image/png');
-      file.click();
-      setTimeout(() => {
-        file.removeAttribute('capture');
-        file.setAttribute('accept','.jpg,.jpeg,.png,.pdf,.xml');
-      },500);
-    };
+    const camBtn = byId('camera');
+    if (camBtn) {
+      camBtn.onclick = () => {
+        file.setAttribute('capture', 'environment');
+        file.setAttribute('accept','image/jpeg,image/png');
+        file.click();
+        setTimeout(() => {
+          file.removeAttribute('capture');
+          file.setAttribute('accept','.jpg,.jpeg,.png,.pdf,.xml');
+        },500);
+      };
+    }
+
+    const entryForm = byId('entry');
+    const extractUrl = entryForm?.dataset.extractUrl;
+    if (entryForm && extractUrl) {
+      let extractPending;
+      const statusBox = byId('extract-status');
+      const statusTitle = byId('extract-title');
+      const statusDetail = byId('extract-detail');
+      const rawWrap = byId('extract-raw-wrap');
+      const rawPre = byId('extract-raw-text');
+      const extras = byId('entry-extras');
+      const fieldLabels = {
+        amount: 'Betrag',
+        day: 'Datum',
+        service_day: 'Leistungsdatum',
+        due: 'Fälligkeit',
+        reference: 'Belegnummer',
+        partner: 'Partner',
+        title: 'Titel',
+        category: 'Kategorie',
+      };
+
+      file.addEventListener('change', async () => {
+        extractPending?.abort();
+        const chosen = file.files?.[0];
+        if (!chosen) {
+          if (statusBox) statusBox.hidden = true;
+          return;
+        }
+        const controller = new AbortController();
+        extractPending = controller;
+        if (statusBox) {
+          statusBox.hidden = false;
+          statusBox.className = 'extract-banner alert';
+          statusTitle.textContent = `„${chosen.name}“ wird automatisch ausgelesen …`;
+          statusDetail.textContent = 'PDF-Text, E-Rechnung oder lokales OCR wird geprüft.';
+          if (rawWrap) rawWrap.hidden = true;
+        }
+        try {
+          const fd = new FormData();
+          fd.append('file', chosen);
+          const response = await fetch(extractUrl, {
+            method: 'POST',
+            signal: controller.signal,
+            headers: {'X-CSRFToken': entryForm.dataset.token || ''},
+            body: fd,
+          });
+          const data = await response.json();
+          if (controller.signal.aborted) return;
+
+          const f = data.fields || {};
+          const filled = [];
+          if (f.kind || f.category) {
+            entryForm.dispatchEvent(new CustomEvent('mamrelia:apply-category', {
+              detail: {kind: f.kind, category: f.category},
+            }));
+            if (f.category) filled.push(fieldLabels.category);
+          }
+          const map = [
+            ['amount', 'id_amount'],
+            ['title', 'id_title'],
+            ['partner', 'id_partner'],
+            ['day', 'id_day'],
+            ['service_day', 'id_service_day'],
+            ['due', 'id_due'],
+            ['reference', 'id_reference'],
+          ];
+          for (const [key, inputId] of map) {
+            const el = byId(inputId);
+            if (el && f[key]) {
+              el.value = f[key];
+              filled.push(fieldLabels[key]);
+            }
+          }
+          if (extras && (f.reference || f.due || f.service_day)) {
+            extras.open = true;
+          }
+          if (statusBox) {
+            statusBox.hidden = false;
+            if (!data.ok || data.warning) {
+              statusBox.className = 'extract-banner alert warning';
+              statusTitle.textContent = data.source_label || 'Hinweis beim Auslesen';
+              statusDetail.textContent = data.warning || 'Bitte die Felder manuell prüfen und ergänzen.';
+            } else if (filled.length) {
+              statusBox.className = 'extract-banner alert success';
+              statusTitle.textContent = data.source_label || 'Beleg ausgelesen — bitte kurz prüfen';
+              const parts = [`Vorausgefüllt: ${filled.join(', ')}.`];
+              if (f.category_reason) parts.push(f.category_reason + '.');
+              statusDetail.textContent = parts.join(' ');
+            } else {
+              statusBox.className = 'extract-banner alert warning';
+              statusTitle.textContent = 'Keine Felder automatisch erkannt';
+              statusDetail.textContent = 'Die Datei wird beim Speichern trotzdem als Original angehängt.';
+            }
+            if (rawWrap && rawPre) {
+              if (data.raw_text) {
+                rawPre.textContent = data.raw_text;
+                rawWrap.hidden = false;
+              } else {
+                rawPre.textContent = '';
+                rawWrap.hidden = true;
+              }
+            }
+          }
+        } catch {
+          if (!controller.signal.aborted && statusBox) {
+            statusBox.hidden = false;
+            statusBox.className = 'extract-banner alert warning';
+            statusTitle.textContent = 'Automatisches Auslesen nicht verfügbar';
+            statusDetail.textContent = 'Du kannst die Felder normal manuell eintragen und die Datei mitspeichern.';
+          }
+        }
+      });
+    }
   }
   const invForm = byId('invoice-form');
   if (invForm) {

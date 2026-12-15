@@ -592,3 +592,145 @@ class ExtendedSuiteTests(TestCase):
         call_command("agent", "categories", stdout=out_cats)
         cats_json = json.loads(out_cats.getvalue())
         self.assertTrue(any(c["code"] == "rent" for c in cats_json["cost"]))
+
+    def test_receipt_extraction_amazon_pdf_zugferd_and_partner_memory(self):
+        from django.test import Client
+        from pypdf import PdfReader, PdfWriter
+
+        from ledger.domain import store_file
+        from ledger.extract import extract_receipt_data, parse_invoice_text
+        from ledger.pdf import PDFCanvas
+
+        # 1. Synthetic Amazon-style digital PDF via PDFCanvas + POST /beleg-auslesen/
+        cv = PDFCanvas()
+        lines = [
+            "Rechnung",
+            "Bezahlt",
+            "Verkauft von Amazon EU S.a r.l., Niederlassung Deutschland",
+            "Rechnungsdatum",
+            "/Lieferdatum 29 November 2026",
+            "Rechnungsnummer DE99TEST12345",
+            "Gesamtpreis 48,90 EUR",
+            "Beschreibung Menge Stueckpreis",
+            "(ohne USt.)",
+            "Zwischensumme",
+            "Pilates-Matte Komfort 180cm | Rutschfest | Extra Dick",
+            "Zahlbetrag 48,90 EUR",
+        ]
+        y = 780
+        for ln in lines:
+            cv.draw_text(50, y, ln, size=10)
+            y -= 16
+        pdf_bytes = cv.build()
+
+        resp = self.client.post(
+            "/beleg-auslesen/",
+            {
+                "file": SimpleUploadedFile(
+                    "beleg_demo.pdf", pdf_bytes, content_type="application/pdf"
+                )
+            },
+        )
+        self.assertEqual(resp.status_code, 200)
+        payload = resp.json()
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["source"], "pdf_text")
+        f = payload["fields"]
+        self.assertEqual(f["amount"], "48,90")
+        self.assertEqual(f["day"], "2026-11-29")
+        self.assertEqual(f["service_day"], "2026-11-29")
+        self.assertEqual(f["reference"], "DE99TEST12345")
+        self.assertEqual(f["partner"], "Amazon EU S.a r.l.")
+        self.assertEqual(f["title"], "Pilates-Matte Komfort 180cm")
+        self.assertEqual(f["category"], "supplies")
+
+        # 2. ZUGFeRD / Factur-X CII XML embedded inside a PDF attachment
+        cii_xml = (
+            b'<?xml version="1.0" encoding="UTF-8"?>'
+            b'<rsm:CrossIndustryInvoice xmlns:rsm="urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100"'
+            b' xmlns:ram="urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100"'
+            b' xmlns:udt="urn:un:unece:uncefact:data:standard:UnqualifiedDataType:100">'
+            b"<rsm:ExchangedDocument><ram:ID>ZF-2026-42</ram:ID>"
+            b"<ram:IssueDateTime><udt:DateTimeString>20260715</udt:DateTimeString></ram:IssueDateTime>"
+            b"</rsm:ExchangedDocument>"
+            b"<rsm:SupplyChainTradeTransaction>"
+            b"<ram:IncludedSupplyChainTradeLineItem><ram:SpecifiedTradeProduct>"
+            b"<ram:Name>Studio-Software Jahreslizenz</ram:Name>"
+            b"</ram:SpecifiedTradeProduct></ram:IncludedSupplyChainTradeLineItem>"
+            b"<ram:ApplicableHeaderTradeAgreement><ram:SellerTradeParty>"
+            b"<ram:Name>Cloud Beispiel GmbH</ram:Name>"
+            b"</ram:SellerTradeParty></ram:ApplicableHeaderTradeAgreement>"
+            b"<ram:ApplicableHeaderTradeDelivery><ram:ActualDeliverySupplyChainEvent>"
+            b"<ram:OccurrenceDateTime><udt:DateTimeString>20260710</udt:DateTimeString></ram:OccurrenceDateTime>"
+            b"</ram:ActualDeliverySupplyChainEvent></ram:ApplicableHeaderTradeDelivery>"
+            b"<ram:ApplicableHeaderTradeSettlement>"
+            b"<ram:SpecifiedTradePaymentTerms><ram:DueDateDateTime>"
+            b"<udt:DateTimeString>20260729</udt:DateTimeString></ram:DueDateDateTime>"
+            b"</ram:SpecifiedTradePaymentTerms>"
+            b"<ram:SpecifiedTradeSettlementHeaderMonetarySummation>"
+            b"<ram:DuePayableAmount>119.00</ram:DuePayableAmount>"
+            b"</ram:SpecifiedTradeSettlementHeaderMonetarySummation>"
+            b"</ram:ApplicableHeaderTradeSettlement>"
+            b"</rsm:SupplyChainTradeTransaction></rsm:CrossIndustryInvoice>"
+        )
+        writer = PdfWriter()
+        writer.append(PdfReader(io.BytesIO(pdf_bytes)))
+        writer.add_attachment("factur-x.xml", cii_xml)
+        zugferd_buf = io.BytesIO()
+        writer.write(zugferd_buf)
+        zf = extract_receipt_data(zugferd_buf.getvalue(), "zugferd.pdf")
+        self.assertEqual(zf["source"], "e_invoice")
+        self.assertEqual(zf["fields"]["reference"], "ZF-2026-42")
+        self.assertEqual(zf["fields"]["amount"], "119,00")
+        self.assertEqual(zf["fields"]["day"], "2026-07-15")
+        self.assertEqual(zf["fields"]["service_day"], "2026-07-10")
+        self.assertEqual(zf["fields"]["due"], "2026-07-29")
+        self.assertEqual(zf["fields"]["partner"], "Cloud Beispiel GmbH")
+        self.assertEqual(zf["fields"]["category"], "it")
+
+        # 3. Direct UBL XRechnung XML + inbox auto-prefill (/neu/?doc=<pk>)
+        ubl_xml = (
+            b'<?xml version="1.0" encoding="UTF-8"?>'
+            b'<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"'
+            b' xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"'
+            b' xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">'
+            b"<cbc:ID>XR-2026-99</cbc:ID><cbc:IssueDate>2026-08-03</cbc:IssueDate>"
+            b"<cbc:DueDate>2026-08-17</cbc:DueDate>"
+            b"<cac:AccountingSupplierParty><cac:Party><cac:PartyLegalEntity>"
+            b"<cbc:RegistrationName>Kanzlei Muster</cbc:RegistrationName>"
+            b"</cac:PartyLegalEntity></cac:Party></cac:AccountingSupplierParty>"
+            b"<cac:LegalMonetaryTotal><cbc:PayableAmount>250.00</cbc:PayableAmount></cac:LegalMonetaryTotal>"
+            b"<cac:InvoiceLine><cac:Item><cbc:Name>Steuerberatung Q2</cbc:Name></cac:Item></cac:InvoiceLine>"
+            b"</Invoice>"
+        )
+        doc, _ = store_file(SimpleUploadedFile("xr.xml", ubl_xml), self.manager)
+        prefill_resp = self.client.get(f"/neu/?doc={doc.pk}")
+        self.assertEqual(prefill_resp.status_code, 200)
+        self.assertContains(prefill_resp, "XR-2026-99")
+        self.assertContains(prefill_resp, "250,00")
+        self.assertContains(prefill_resp, "Kanzlei Muster")
+        self.assertContains(prefill_resp, "Steuerberatung Q2")
+
+        # 4. Partner memory reuses previous confirmed category for known partner
+        Entry.objects.create(
+            kind="cost",
+            title="Raum August",
+            partner="Atelier Nord GmbH",
+            day=date(2026, 8, 1),
+            cents=30000,
+            category="rent",
+        )
+        mem = parse_invoice_text(
+            "Rechnung\nAtelier Nord GmbH\nDatum: 01.09.2026\nGesamtbetrag: 300,00 €"
+        )
+        self.assertEqual(mem["partner"], "Atelier Nord GmbH")
+        self.assertEqual(mem["category"], "rent")
+        self.assertIn("früherem Vorgang", mem["category_reason"])
+
+        # 5. Endpoint HTTP method, login, and CSRF enforcement
+        self.assertEqual(self.client.get("/beleg-auslesen/").status_code, 405)
+        anon = Client()
+        self.assertEqual(anon.post("/beleg-auslesen/").status_code, 302)
+        csrf_client = Client(enforce_csrf_checks=True)
+        csrf_client.force_login(self.manager)
+        self.assertEqual(csrf_client.post("/beleg-auslesen/").status_code, 403)

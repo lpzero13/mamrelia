@@ -64,7 +64,7 @@ Ein isolierter Test soll einen Datenbestand mit zwei Konten, XML, Bild, Teilzahl
 | B03 · P1 | Zurückgestellt (nicht benötigt) | Bank-CSV-Import auf Nutzerwunsch entfernt; Zahlungen werden direkt an Rechnungen und Vorgängen abgehakt | Bei späterem Bedarf wieder aufnehmbar |
 | B04 · P1 | Lokal umgesetzt am 13.12.2026 | Wirtschaftliche Rückzahlung als eigener Vorgang im tatsächlichen Rückzahlungsjahr | `test_economic_refund_across_years`. Ursprüngliche Zahlung bleibt sichtbar |
 | B05 · P3 | Teilweise | Vorlagen mit Start, Ende, Auslassen und Nachholen. Bedienbedarf prüfen | Monatswechsel, Schaltjahr, Pause und Ende erzeugen weder Doppelposten noch ungeprüfte Zahlungen |
-| B06 · P3 | Offen | Dokumenterkennung nur nach Vergleich von Zeitbedarf und Fehlern. F07 | Original vor Verarbeitung verfügbar. Strukturierte Informationen vor PDF-Text und OCR. Unbekannte Felder bleiben offen. Herkunft, Wiederholung, Offline-Ausfall und Widerspruch getestet. T24, T31, T43 |
+| B06 · P3 | Lokal umgesetzt am 15.12.2026 | Lokale 3-stufige Belegerkennung (ZUGFeRD/XRechnung-XML → PDF-Text → lokales Tesseract-OCR + Partner-Gedächtnis) als reine Formular-Vorbelegung zur menschlichen Prüfung | `test_receipt_extraction_amazon_pdf_zugferd_and_partner_memory`. Originale bleiben unverändert; keine automatische Buchung. T24, T31 |
 
 ## 5. Rechnungen und Umsatzsteuerstatus
 

@@ -12,7 +12,7 @@ Bei der Dokumentationsaufnahme liefen die Befehle mit eigenem temporärem Dateno
 |---|---|
 | `manage.py check` | 0 gemeldete Probleme |
 | `manage.py makemigrations --dry-run --check` | Keine ausstehenden Modelländerungen erkannt |
-| `manage.py test -v 2` | 33 entdeckt, 33 erfolgreich. Django-Testdatenbank und isolierte SQLite-Dateien für den CLI-Test |
+| `manage.py test -v 2` | 34 entdeckt, 34 erfolgreich. Django-Testdatenbank und isolierte SQLite-Dateien für den CLI-Test |
 | `manage.py check --deploy` | W004, W008, W012 und W016 offen. Erfolgscode bedeutet hier keine Netzwerkfreigabe |
 | `python -m pip check` | Keine inkonsistenten installierten Paketabhängigkeiten gemeldet |
 | `python -m ruff check ledger mamrelia tests start.py manage.py --no-cache` | Prüfung erfolgreich |
@@ -22,7 +22,7 @@ Bei der Dokumentationsaufnahme liefen die Befehle mit eigenem temporärem Dateno
 
 Die frühere Browserprüfung ist im [Testbericht 0.1](TEST_REPORT.md) beschrieben. Ein realer Handytest, unabhängiger physischer Datenträger und ein tatsächlicher Proxmox-Wiederanlauf sind weiterhin offen.
 
-## 2. Die 33 Testmethoden im Quellcode
+## 2. Die 34 Testmethoden im Quellcode
 
 Die Tests liegen in [test_ledger.py](../tests/test_ledger.py), [test_backup.py](../tests/test_backup.py) und [test_suite_extended.py](../tests/test_suite_extended.py). Ein Beispiel für eine gezielte Ausführung nach der [isolierten Vorbereitung](ENTWICKLUNG.md) ist `& $py manage.py test tests.test_ledger.LedgerTest.test_open_then_split_in_two_years -v 2`.
 
@@ -61,6 +61,7 @@ Die Tests liegen in [test_ledger.py](../tests/test_ledger.py), [test_backup.py](
 | `test_manual_entry_with_optional_file_and_extended_euer_category` | Manuelle Belegerfassung auf `/neu/` mit erweiterter amtlicher EÜR-Kategorie (`legal_tax` → KZ 194 · Zeile 47) und direkt angehängter Originaldatei in derselben Transaktion |
 | `test_monthly_grouped_incomes_expenses_and_quick_pay` | Monatsgruppierte Einnahmen & Rechnungen (`/rechnungen/`), Ausgaben mit Kategoriefilter (`/ausgaben/`), 1-Klick-Abhaken/Zurücksetzen auf manuellen Vorgängen sowie steuerfreie Einnahmen (§ 3 Nr. 26 EStG · KZ 240) |
 | `test_hermes_agent_cli_recategorize_and_backup_integrity` | Auditiertes Umkategorisieren über `manage.py agent recategorize`, nicht anmeldefähiges Bot-Konto `hermes` sowie vollständige `backup.validate`-Integrität nach Agentenänderung |
+| `test_receipt_extraction_amazon_pdf_zugferd_and_partner_memory` | Lokale 3-Stufen-Belegerkennung: digitales PDF (`/beleg-auslesen/`), eingebettetes ZUGFeRD-CII-XML im PDF, direktes UBL-XRechnung-XML mit Eingangs-Vorbelegung (`/neu/?doc=`), Partner-Gedächtnis sowie Login-/CSRF-/Methodenschutz |
 
 `test_encrypted_restore` nutzt eine serialisierte Testdatenbank. `RestoreCycle` startet die CLI mit temporären Datenverzeichnissen, ohne einen Server zu starten. Die Altbestandsdaten bestehen aus einem tatsächlichen Migrationsstand und gezielt aufgebauten Historieneinträgen. Ein echter vollständiger Verlust des Rechners wurde nicht simuliert.
 
