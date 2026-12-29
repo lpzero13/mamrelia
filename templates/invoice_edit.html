@@ -18,34 +18,89 @@
 </div>
 {% endif %}
 
-{% if line_error %}<div class="alert error">{% icon "circle-alert" %}<span>{{ line_error }}</span></div>{% endif %}
+{% if line_error %}<div class="alert error" role="alert">{% icon "circle-alert" %}<span>{{ line_error }}</span></div>{% endif %}
+{% if form.errors %}
+<div class="alert error" role="alert">
+  {% icon "circle-alert" %}
+  <div>
+    <b>Bitte prüfe die markierten Eingaben.</b>
+    {% if form.non_field_errors %}{{ form.non_field_errors }}{% endif %}
+  </div>
+</div>
+{% endif %}
 
 <div class="invoice-workspace">
 <form method="post" class="stack" id="invoice-form" data-vat-standard="{% if profile.vat_status == 'standard' %}1{% else %}0{% endif %}">
   {% csrf_token %}
-  <section class="sheet stack">
-    <h2>Leistende(r) / Absender</h2>
+  <section class="sheet stack" id="sender-section">
+    <div class="between">
+      <div>
+        <h2>{% icon "building-2" %}Leistende(r) &amp; Bankverbindung</h2>
+        <p class="hint">Diese Angaben erscheinen als Absender und Zahlungsinformation auf Rechnung &amp; PDF.</p>
+      </div>
+    </div>
+
     <div class="fields">
-      <div><label for="id_sender_business_name">Betrieb / Name auf Rechnung</label><input id="id_sender_business_name" name="sender_business_name" value="{{ sender_preview.business_name }}" maxlength="90" required></div>
+      <div><label for="id_sender_business_name">Betrieb / Name auf Rechnung</label><input id="id_sender_business_name" name="sender_business_name" value="{{ sender_preview.business_name }}" maxlength="90" required placeholder="z. B. Studio Muster"></div>
       <div><label for="id_sender_owner">Leistende(r) / Inhaber(in)</label><input id="id_sender_owner" name="sender_owner" value="{{ sender_preview.owner }}" maxlength="100" placeholder="Vor- und Nachname"></div>
     </div>
-    <details>
-      <summary>Adresse, Steuernummer &amp; Bankverbindung des Leistenden anpassen</summary>
-      <div class="fields">
-        <div><label for="id_sender_street">Straße &amp; Hausnummer</label><input id="id_sender_street" name="sender_street" value="{{ sender_preview.street }}" maxlength="120"></div>
-        <div><label for="id_sender_postal_code">PLZ</label><input id="id_sender_postal_code" name="sender_postal_code" value="{{ sender_preview.postal_code }}" maxlength="16"></div>
-        <div><label for="id_sender_city">Ort</label><input id="id_sender_city" name="sender_city" value="{{ sender_preview.city }}" maxlength="80"></div>
-        <div><label for="id_sender_tax_number">Steuernummer / USt-IdNr.</label><input id="id_sender_tax_number" name="sender_tax_number" value="{{ sender_preview.tax_number }}" maxlength="60"></div>
-        <div><label for="id_sender_email">E-Mail</label><input id="id_sender_email" name="sender_email" value="{{ sender_preview.email }}" maxlength="120"></div>
-        <div><label for="id_sender_phone">Telefon</label><input id="id_sender_phone" name="sender_phone" value="{{ sender_preview.phone }}" maxlength="40"></div>
-        <div><label for="id_sender_bank_name">Bankname</label><input id="id_sender_bank_name" name="sender_bank_name" value="{{ sender_preview.bank_name }}" maxlength="100"></div>
-        <div><label for="id_sender_iban">IBAN</label><input id="id_sender_iban" name="sender_iban" value="{{ sender_preview.iban }}" maxlength="42"></div>
-        <div><label for="id_sender_bic">BIC</label><input id="id_sender_bic" name="sender_bic" value="{{ sender_preview.bic }}" maxlength="20"></div>
+
+    <div class="subcard bank-card">
+      <div class="subcard-head">
+        <h3>{% icon "landmark" %}Bankverbindung</h3>
+        <span class="chip neutral">Für Überweisungen</span>
       </div>
-      {% if user.is_staff %}
-      <label class="check"><input type="checkbox" name="save_sender_default" value="1"><span>Geänderte Absenderdaten auch als neuen Standard im Steuerprofil speichern</span></label>
-      {% endif %}
+      <div class="fields">
+        <div>
+          <label for="id_sender_account_holder">Kontoinhaber (optional)</label>
+          <input id="id_sender_account_holder" name="sender_account_holder" value="{{ sender_preview.account_holder }}" maxlength="120" placeholder="Leer = Inhaber(in) oder Betriebsname">
+        </div>
+        <div>
+          <label for="id_sender_bank_name">Bankname</label>
+          <input id="id_sender_bank_name" name="sender_bank_name" value="{{ sender_preview.bank_name }}" maxlength="100" placeholder="z. B. Musterbank eG">
+        </div>
+      </div>
+      <div class="bank-code-row">
+        <div>
+          <label for="id_sender_iban">IBAN / Kontonummer</label>
+          <input id="id_sender_iban" name="sender_iban" value="{{ sender_preview.iban|iban_fmt }}" maxlength="42" class="mono-input iban-input" data-iban="1" autocomplete="off" spellcheck="false" placeholder="DE00 1234 5678 0000 0000 00">
+          <span class="helptext">Wird automatisch in 4er-Blöcke gegliedert.</span>
+        </div>
+        <div>
+          <label for="id_sender_bic">BIC (optional)</label>
+          <input id="id_sender_bic" name="sender_bic" value="{{ sender_preview.bic }}" maxlength="20" class="mono-input bic-input" data-bic="1" autocomplete="off" spellcheck="false" placeholder="z. B. GENODEF1M01">
+          <span class="helptext">Im Inland meist optional.</span>
+        </div>
+      </div>
+    </div>
+
+    <details class="sender-details" {% if sender_details_open %}open{% endif %}>
+      <summary>Adresse, Kontakt &amp; Steuernummer anpassen</summary>
+      <div class="fields">
+        <div class="span-2"><label for="id_sender_street">Straße &amp; Hausnummer</label><input id="id_sender_street" name="sender_street" value="{{ sender_preview.street }}" maxlength="120" placeholder="Musterstraße 12"></div>
+        <div><label for="id_sender_postal_code">PLZ</label><input id="id_sender_postal_code" name="sender_postal_code" value="{{ sender_preview.postal_code }}" maxlength="16" placeholder="12345"></div>
+        <div><label for="id_sender_city">Ort</label><input id="id_sender_city" name="sender_city" value="{{ sender_preview.city }}" maxlength="80" placeholder="Musterstadt"></div>
+        <div><label for="id_sender_tax_number">Steuernummer / USt-IdNr.</label><input id="id_sender_tax_number" name="sender_tax_number" value="{{ sender_preview.tax_number }}" maxlength="60" placeholder="z. B. 12/345/67890"></div>
+        <div><label for="id_sender_email">E-Mail</label><input id="id_sender_email" name="sender_email" value="{{ sender_preview.email }}" maxlength="120" placeholder="hallo@beispiel.de"></div>
+        <div><label for="id_sender_phone">Telefon (optional)</label><input id="id_sender_phone" name="sender_phone" value="{{ sender_preview.phone }}" maxlength="40" placeholder="+49 170 0000000"></div>
+      </div>
     </details>
+
+    {% if user.is_staff %}
+    <div class="sender-save-bar">
+      <label class="check sender-default-check">
+        <input type="checkbox" name="save_sender_default" value="1" {% if save_sender_default %}checked{% endif %}>
+        <span>Absender- &amp; Bankdaten als Standard für künftige Rechnungen speichern</span>
+      </label>
+      <button type="submit" name="submit_action" value="save_sender" formnovalidate id="save-sender-now" class="btn-save-sender">
+        {% icon "check" %}Absender- &amp; Bankdaten jetzt speichern
+      </button>
+    </div>
+    <div id="sender-save-feedback" class="alert success sender-feedback" role="status" {% if not sender_saved %}hidden{% endif %}>
+      {% icon "circle-check" %}
+      <span id="sender-save-feedback-text">Absender- und Bankdaten als neuen Standard gespeichert.</span>
+    </div>
+    {% endif %}
   </section>
 
   <section class="sheet stack">
@@ -90,11 +145,12 @@
           <label>Einzelpreis €<input name="line_price" value="{{ ln.price }}" inputmode="decimal" placeholder="0,00" required></label>
           {% if profile.vat_status == "standard" %}
           <label>USt<select name="line_vat"><option value="19" {% if ln.vat == 19 %}selected{% endif %}>19 %</option><option value="7" {% if ln.vat == 7 %}selected{% endif %}>7 %</option><option value="0" {% if ln.vat == 0 %}selected{% endif %}>0 %</option></select></label>
-          {% else %}
-          <input type="hidden" name="line_vat" value="0">
           {% endif %}
           <button type="button" class="icon remove-line" title="Position entfernen" aria-label="Position entfernen">{% icon "x" %}</button>
         </div>
+        {% if profile.vat_status != "standard" %}
+        <input type="hidden" name="line_vat" value="0">
+        {% endif %}
         <input name="line_desc" value="{{ ln.desc }}" placeholder="Optionale Zusatzbeschreibung (z. B. Termine, Kursort)" maxlength="400">
       </div>
       {% endfor %}
@@ -110,7 +166,7 @@
   </section>
 
   <section class="sheet stack">
-    <details>
+    <details {% if text_details_open %}open{% endif %}>
       <summary>Texte & Steuerhinweis anpassen</summary>
       <div class="fields single">
         <div>{{ form.vat_note.as_field_group }}</div>
@@ -179,8 +235,32 @@
     <p class="paper-vatnote" id="pv-vatnote"></p>
     <p class="paper-text" id="pv-outro"></p>
     <div class="paper-bank" id="pv-bank-box">
-      <b>Bankverbindung</b>
-      <div id="pv-bank"></div>
+      <div class="paper-bank-head">
+        <b>Bankverbindung</b>
+        <span class="paper-bank-ref">Verwendungszweck: {{ sender_preview.next_number }}</span>
+      </div>
+      <div class="paper-bank-grid">
+        <div class="paper-bank-col">
+          <div class="paper-bank-item" id="pv-bank-holder-row">
+            <span>Kontoinhaber</span>
+            <b id="pv-bank-holder"></b>
+          </div>
+          <div class="paper-bank-item" id="pv-bank-name-row">
+            <span>Bank</span>
+            <span class="paper-bank-val" id="pv-bank-name"></span>
+          </div>
+        </div>
+        <div class="paper-bank-col">
+          <div class="paper-bank-item" id="pv-bank-iban-row">
+            <span>IBAN</span>
+            <b class="mono" id="pv-bank-iban"></b>
+          </div>
+          <div class="paper-bank-item" id="pv-bank-bic-row">
+            <span>BIC</span>
+            <span class="paper-bank-val mono" id="pv-bank-bic"></span>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 </aside>

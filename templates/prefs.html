@@ -9,8 +9,59 @@
 <form class="sheet stack" method="post">{% csrf_token %}<h2>Betrieb</h2><div class="fields">{{ profile.as_div }}</div><p class="hint">Ein geänderter Zahlungsweg gilt als Vorschlag für neue Zahlungen. Bei der Lehrtätigkeit die mögliche Meldefrist von drei Monaten prüfen. <a href="https://www.gesetze-im-internet.de/sgb_6/__190a.html" rel="noreferrer" target="_blank">§ 190a SGB VI ↗</a></p>
 <button name="action" value="profile" class="primary">Änderungen speichern</button></form>
 <form id="steuerprofil" class="sheet stack" method="post">{% csrf_token %}<h2>{% icon "file-text" %}Steuer- & Rechnungsprofil</h2>
-<p class="hint">Diese Angaben erscheinen als Absender auf deinen Rechnungen und steuern die Prüfung der Kleinunternehmergrenzen (§ 19 UStG).</p>
-<div class="fields">{{ tax_form.as_div }}</div>
+<p class="hint">Diese Angaben erscheinen als Absender und Bankverbindung auf deinen Rechnungen und steuern die Prüfung der Kleinunternehmergrenzen (§ 19 UStG).</p>
+{% if tax_form.non_field_errors %}<div class="alert error" role="alert">{% icon "circle-alert" %}<div>{{ tax_form.non_field_errors }}</div></div>{% endif %}
+
+<div class="fields">
+  <div>{{ tax_form.vat_status.as_field_group }}</div>
+  <div>{{ tax_form.vat_effective_from.as_field_group }}</div>
+  <div class="span-2">{{ tax_form.vat_note.as_field_group }}</div>
+  <div>{{ tax_form.prior_year_eur.as_field_group }}</div>
+  <div>{{ tax_form.other_revenue_eur.as_field_group }}</div>
+</div>
+
+<hr>
+
+<div class="subcard-head">
+  <h3>{% icon "building-2" %}Absenderadresse &amp; Kontakt</h3>
+</div>
+<div class="fields">
+  <div class="span-2">{{ tax_form.street.as_field_group }}</div>
+  <div>{{ tax_form.postal_code.as_field_group }}</div>
+  <div>{{ tax_form.city.as_field_group }}</div>
+  <div>{{ tax_form.email.as_field_group }}</div>
+  <div>{{ tax_form.phone.as_field_group }}</div>
+  <div class="span-2">{{ tax_form.tax_number.as_field_group }}</div>
+</div>
+
+<div class="subcard bank-card">
+  <div class="subcard-head">
+    <h3>{% icon "landmark" %}Bankverbindung</h3>
+    <span class="chip neutral">Standard für Rechnungen</span>
+  </div>
+  <div class="fields">
+    <div>{{ tax_form.account_holder.as_field_group }}</div>
+    <div>{{ tax_form.bank_name.as_field_group }}</div>
+  </div>
+  <div class="bank-code-row">
+    <div class="iban-field-wrap">{{ tax_form.iban.as_field_group }}{% if not tax_form.iban.help_text %}<span class="helptext">Wird automatisch in 4er-Blöcke gegliedert (z. B. DE00 1234 5678 0000 0000 00).</span>{% endif %}</div>
+    <div class="bic-field-wrap">{{ tax_form.bic.as_field_group }}</div>
+  </div>
+</div>
+
+<hr>
+
+<div class="subcard-head">
+  <h3>{% icon "file-text" %}Nummernkreis &amp; Standardtexte</h3>
+</div>
+<div class="fields">
+  <div>{{ tax_form.invoice_prefix.as_field_group }}</div>
+  <div>{{ tax_form.next_invoice_seq.as_field_group }}</div>
+  <div>{{ tax_form.payment_terms_days.as_field_group }}</div>
+  <div class="span-2">{{ tax_form.default_intro.as_field_group }}</div>
+  <div class="span-2">{{ tax_form.default_outro.as_field_group }}</div>
+</div>
+
 <button name="action" value="tax_profile" class="primary">Steuerprofil speichern</button></form>
 {% if hidden %}<section class="sheet"><h2>Zurückgestellte Belege</h2>{% for d in hidden %}{% include "docrow.html" %}{% endfor %}</section>{% endif %}
 {% if not demo %}

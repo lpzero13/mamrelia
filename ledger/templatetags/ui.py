@@ -4,6 +4,8 @@ from django import template
 from django.conf import settings
 from django.utils.safestring import mark_safe
 
+from ..pdf import format_iban
+
 register = template.Library()
 
 
@@ -16,6 +18,11 @@ def amount(cents):
 @register.filter
 def eur(cents):
     return amount(cents) + "\u00a0€"
+
+
+@register.filter
+def iban_fmt(value):
+    return format_iban(value)
 
 
 @register.simple_tag

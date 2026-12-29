@@ -75,6 +75,15 @@ def asset_schedule(asset):
                 "disposal_proceeds": (asset.disposal_cents or 0 if disposal_year == yr else 0),
                 "end_book": book,
             }
+        if disposal_year and disposal_year > start_year + 4 and asset.disposal_cents:
+            schedule[disposal_year] = {
+                "start_book": 0,
+                "addition": 0,
+                "afa": 0,
+                "disposal_book": 0,
+                "disposal_proceeds": asset.disposal_cents,
+                "end_book": 0,
+            }
         return schedule
 
     # Linear AfA (§ 7 Abs. 1 EStG): pro-rata monthly from month of acquisition
@@ -314,27 +323,30 @@ def euer_report(year, items=None, assets=None, profile=None):
                     "cents": val,
                 }
             )
-    if sums.draw:
+    # Include private deposits/draws from activated asset purchases so KZ 122/123 match full cash report
+    excluded_sums = report(excluded_items, year)["sums"] if excluded_items else None
+    excluded_year_cents = excluded_sums.cost if excluded_sums else 0
+    deposit_cents = sums.deposit + (excluded_sums.deposit if excluded_sums else 0)
+    draw_cents = sums.draw + (excluded_sums.draw if excluded_sums else 0)
+
+    if draw_cents:
         euer_lines.append(
             {
                 "section": "Privat",
                 "code": "KZ 122 · Zeile 107",
                 "label": "Entnahmen (gewinnneutral)",
-                "cents": sums.draw,
+                "cents": draw_cents,
             }
         )
-    if sums.deposit:
+    if deposit_cents:
         euer_lines.append(
             {
                 "section": "Privat",
                 "code": "KZ 123 · Zeile 108",
                 "label": "Einlagen (gewinnneutral)",
-                "cents": sums.deposit,
+                "cents": deposit_cents,
             }
         )
-
-    # Also compute excluded payment total in this year (for transparency)
-    excluded_year_cents = report(excluded_items, year)["sums"].cost if excluded_items else 0
 
     canonical = {
         "year": year,
@@ -344,8 +356,8 @@ def euer_report(year, items=None, assets=None, profile=None):
         "disposal_book_cents": disposal_book_cents,
         "disposal_proceeds_cents": disposal_proceeds_cents,
         "profit_cents": profit_cents,
-        "deposit_cents": sums.deposit,
-        "draw_cents": sums.draw,
+        "deposit_cents": deposit_cents,
+        "draw_cents": draw_cents,
         "euer_lines": euer_lines,
         "aveuer_rows": [
             {k: (v.isoformat() if isinstance(v, date) else v) for k, v in r.items()}
@@ -369,8 +381,8 @@ def euer_report(year, items=None, assets=None, profile=None):
         "disposal_proceeds_cents": disposal_proceeds_cents,
         "total_cost_cents": total_cost,
         "profit_cents": profit_cents,
-        "deposit_cents": sums.deposit,
-        "draw_cents": sums.draw,
+        "deposit_cents": deposit_cents,
+        "draw_cents": draw_cents,
         "euer_lines": euer_lines,
         "aveuer_rows": aveuer_rows,
         "excluded_year_cents": excluded_year_cents,

@@ -12,7 +12,7 @@ Bei der Dokumentationsaufnahme liefen die Befehle mit eigenem temporärem Dateno
 |---|---|
 | `manage.py check` | 0 gemeldete Probleme |
 | `manage.py makemigrations --dry-run --check` | Keine ausstehenden Modelländerungen erkannt |
-| `manage.py test -v 2` | 34 entdeckt, 34 erfolgreich. Django-Testdatenbank und isolierte SQLite-Dateien für den CLI-Test |
+| `manage.py test -v 2` | 36 entdeckt, 36 erfolgreich. Django-Testdatenbank und isolierte SQLite-Dateien für den CLI-Test |
 | `manage.py check --deploy` | W004, W008, W012 und W016 offen. Erfolgscode bedeutet hier keine Netzwerkfreigabe |
 | `python -m pip check` | Keine inkonsistenten installierten Paketabhängigkeiten gemeldet |
 | `python -m ruff check ledger mamrelia tests start.py manage.py --no-cache` | Prüfung erfolgreich |
@@ -22,7 +22,7 @@ Bei der Dokumentationsaufnahme liefen die Befehle mit eigenem temporärem Dateno
 
 Die frühere Browserprüfung ist im [Testbericht 0.1](TEST_REPORT.md) beschrieben. Ein realer Handytest, unabhängiger physischer Datenträger und ein tatsächlicher Proxmox-Wiederanlauf sind weiterhin offen.
 
-## 2. Die 34 Testmethoden im Quellcode
+## 2. Die 36 Testmethoden im Quellcode
 
 Die Tests liegen in [test_ledger.py](../tests/test_ledger.py), [test_backup.py](../tests/test_backup.py) und [test_suite_extended.py](../tests/test_suite_extended.py). Ein Beispiel für eine gezielte Ausführung nach der [isolierten Vorbereitung](ENTWICKLUNG.md) ist `& $py manage.py test tests.test_ledger.LedgerTest.test_open_then_split_in_two_years -v 2`.
 
@@ -62,6 +62,8 @@ Die Tests liegen in [test_ledger.py](../tests/test_ledger.py), [test_backup.py](
 | `test_monthly_grouped_incomes_expenses_and_quick_pay` | Monatsgruppierte Einnahmen & Rechnungen (`/rechnungen/`), Ausgaben mit Kategoriefilter (`/ausgaben/`), 1-Klick-Abhaken/Zurücksetzen auf manuellen Vorgängen sowie steuerfreie Einnahmen (§ 3 Nr. 26 EStG · KZ 240) |
 | `test_hermes_agent_cli_recategorize_and_backup_integrity` | Auditiertes Umkategorisieren über `manage.py agent recategorize`, nicht anmeldefähiges Bot-Konto `hermes` sowie vollständige `backup.validate`-Integrität nach Agentenänderung |
 | `test_receipt_extraction_amazon_pdf_zugferd_and_partner_memory` | Lokale 3-Stufen-Belegerkennung: digitales PDF (`/beleg-auslesen/`), eingebettetes ZUGFeRD-CII-XML im PDF, direktes UBL-XRechnung-XML mit Eingangs-Vorbelegung (`/neu/?doc=`), Partner-Gedächtnis sowie Login-/CSRF-/Methodenschutz |
+| `test_invoice_sender_bank_defaults_persistence_and_pdf_formatting` | Sofortiges Speichern (`save_sender` per POST und AJAX) und Standardübernahme (`save_sender_default`) von Absender-, Steuer- und Bankdaten inkl. `TaxProfile.account_holder`, Non-Staff-Sperre (403), Erhalt von Entwurf und Bankdaten bei fehlgeschlagenem Ausstellen, 4er-IBAN-Formatierung und zweispaltige Bankbox im PDF |
+| `test_audit_regressions_payment_encrypted_pdf_assets_and_euer` | Regressionstests zu Audit-Funden: `invoice_pay`-Fehlerbehandlung ohne stille Vollzahlung, `key`-Idempotenz und Revisions-/Kontoprüfung, passwortgeschütztes PDF auf `/beleg-auslesen/` ohne HTTP 500, Freigabe des `OneToOne`-Vorgangs bei Anlagenstorno, Sammelposten-Abgang nach Jahr 5, KZ-123-Konsistenz und KZ-240-Ausweis im EÜR-PDF |
 
 `test_encrypted_restore` nutzt eine serialisierte Testdatenbank. `RestoreCycle` startet die CLI mit temporären Datenverzeichnissen, ohne einen Server zu starten. Die Altbestandsdaten bestehen aus einem tatsächlichen Migrationsstand und gezielt aufgebauten Historieneinträgen. Ein echter vollständiger Verlust des Rechners wurde nicht simuliert.
 

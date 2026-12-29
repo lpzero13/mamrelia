@@ -7,7 +7,7 @@ from datetime import timedelta
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
-from django.http import FileResponse, HttpResponse
+from django.http import FileResponse, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
@@ -16,13 +16,18 @@ from .domain import check_day, entries, euro_input, pay, record
 from .forms import PaymentForm
 from .forms_extra import CustomerForm, InvoiceForm, ServiceItemForm
 from .invoicing import (
+    VALID_ACCOUNT_KEYS,
+    _sender_snapshot,
     cancel_invoice,
     get_tax_profile,
     issue_invoice,
     kleinunternehmer_check,
     mark_invoice_paid,
+    merge_sender_snapshot,
+    normalize_sender_data,
     parse_quantity_hundredths,
     recalculate_invoice,
+    save_sender_defaults,
     unpay_invoice,
 )
 from .models import (
@@ -104,8 +109,14 @@ def _parse_lines_from_post(request):
             continue
         if not title:
             raise ValidationError(f"Position {idx + 1}: Bitte eine Bezeichnung angeben.")
-        qty_h = parse_quantity_hundredths(raw_qty or "1")
-        unit_cents = euro_input(raw_price)
+        try:
+            qty_h = parse_quantity_hundredths(raw_qty or "1")
+        except ValidationError as exc:
+            raise ValidationError(f"Position {idx + 1}: {exc.messages[0]}") from exc
+        try:
+            unit_cents = euro_input(raw_price)
+        except ValidationError as exc:
+            raise ValidationError(f"Position {idx + 1}: {exc.messages[0]}") from exc
         vat_rate = int(raw_vat) if str(raw_vat) in ("0", "7", "19") else 0
         parsed.append(
             InvoiceLine(
@@ -331,6 +342,8 @@ def entry_pay(request, pk):
     raw_day = request.POST.get("day")
     account = request.POST.get("account") or Business.objects.get().account
     try:
+        if account not in VALID_ACCOUNT_KEYS:
+            raise ValidationError("Bitte einen gültigen Zahlungsweg auswählen.")
         paid_day = (
             timezone.datetime.strptime(raw_day, "%Y-%m-%d").date()
             if raw_day
@@ -405,6 +418,14 @@ def invoice_edit(request, pk=None):
         "intro_text": profile.default_intro,
         "outro_text": profile.default_outro,
     }
+    starter_line = {
+        "title": "",
+        "desc": "",
+        "qty": "1",
+        "unit": "Einheit",
+        "price": "",
+        "vat": 19 if profile.vat_status == "standard" else 0,
+    }
     if obj:
         existing_lines = [
             {
@@ -416,73 +437,77 @@ def invoice_edit(request, pk=None):
                 "vat": ln.vat_rate,
             }
             for ln in obj.lines.all()
-        ]
+        ] or [dict(starter_line)]
     else:
-        existing_lines = [
-            {
-                "title": "",
-                "desc": "",
-                "qty": "1",
-                "unit": "Einheit",
-                "price": "",
-                "vat": 19 if profile.vat_status == "standard" else 0,
-            }
-        ]
+        existing_lines = [dict(starter_line)]
 
-    form = InvoiceForm(request.POST or None, instance=obj, initial=initial if not obj else None)
+    business = Business.objects.get()
+    sender_defaults = _sender_snapshot(business, profile)
+    sender_data = (
+        merge_sender_snapshot(sender_defaults, obj.sender_snapshot)
+        if obj
+        else dict(sender_defaults)
+    )
+
+    submit_action = request.POST.get("submit_action", "") if request.method == "POST" else ""
+    save_sender_default = (
+        True
+        if request.method != "POST" or submit_action == "save_sender"
+        else request.POST.get("save_sender_default") == "1"
+    )
+    sender_saved = False
     credit_note_warning = False
     line_error = ""
 
-    business = Business.objects.get()
-    sender_defaults = {
-        "business_name": business.name,
-        "owner": business.owner,
-        "street": profile.street,
-        "postal_code": profile.postal_code,
-        "city": profile.city,
-        "email": profile.email,
-        "phone": profile.phone,
-        "tax_number": profile.tax_number,
-        "bank_name": profile.bank_name,
-        "iban": profile.iban,
-        "bic": profile.bic,
-    }
-    sender_data = (
-        {**sender_defaults, **(obj.sender_snapshot or {})} if obj else dict(sender_defaults)
-    )
-
     if request.method == "POST":
-        for field in sender_defaults:
-            post_key = f"sender_{field}"
-            if post_key in request.POST:
-                sender_data[field] = request.POST.get(post_key, "").strip()[:120]
-        # Preserve entered lines in case of validation error
+        sender_data = normalize_sender_data(request.POST, sender_data)
         post_titles = request.POST.getlist("line_title")
         if post_titles:
+            post_descs = request.POST.getlist("line_desc")
+            post_qtys = request.POST.getlist("line_qty")
+            post_units = request.POST.getlist("line_unit")
+            post_prices = request.POST.getlist("line_price")
+            post_vats = request.POST.getlist("line_vat")
             existing_lines = [
                 {
                     "title": post_titles[i],
-                    "desc": request.POST.getlist("line_desc")[i]
-                    if i < len(request.POST.getlist("line_desc"))
-                    else "",
-                    "qty": request.POST.getlist("line_qty")[i]
-                    if i < len(request.POST.getlist("line_qty"))
-                    else "1",
-                    "unit": request.POST.getlist("line_unit")[i]
-                    if i < len(request.POST.getlist("line_unit"))
-                    else "Einheit",
-                    "price": request.POST.getlist("line_price")[i]
-                    if i < len(request.POST.getlist("line_price"))
-                    else "",
-                    "vat": int(request.POST.getlist("line_vat")[i])
-                    if i < len(request.POST.getlist("line_vat"))
-                    and request.POST.getlist("line_vat")[i] in ("0", "7", "19")
+                    "desc": post_descs[i] if i < len(post_descs) else "",
+                    "qty": post_qtys[i] if i < len(post_qtys) else "1",
+                    "unit": post_units[i] if i < len(post_units) else "Einheit",
+                    "price": post_prices[i] if i < len(post_prices) else "",
+                    "vat": int(post_vats[i])
+                    if i < len(post_vats) and post_vats[i] in ("0", "7", "19")
                     else 0,
                 }
                 for i in range(len(post_titles))
             ]
 
-    if request.method == "POST" and form.is_valid():
+    if request.method == "POST" and submit_action == "save_sender":
+        _staff(request)
+        with transaction.atomic():
+            save_sender_defaults(request.user, business, profile, sender_data)
+            if obj:
+                obj.sender_snapshot = sender_data
+                obj.save(update_fields=["sender_snapshot"])
+        success_msg = "Absender- & Bankdaten als Standard für künftige Rechnungen gespeichert."
+        wants_json = request.headers.get(
+            "X-Requested-With"
+        ) == "XMLHttpRequest" or "application/json" in request.headers.get("Accept", "")
+        if wants_json:
+            return JsonResponse({"ok": True, "message": success_msg, "sender": sender_data})
+        messages.success(request, success_msg)
+        sender_saved = True
+        preserved = dict(initial) if not obj else {}
+        for fname in InvoiceForm.Meta.fields:
+            if fname in request.POST:
+                val = request.POST.get(fname, "")
+                if val != "" or fname not in ("issue_day",):
+                    preserved[fname] = val
+        form = InvoiceForm(instance=obj, initial=preserved)
+    else:
+        form = InvoiceForm(request.POST or None, instance=obj, initial=initial if not obj else None)
+
+    if request.method == "POST" and submit_action != "save_sender" and form.is_valid():
         try:
             lines = _parse_lines_from_post(request)
             with transaction.atomic():
@@ -497,30 +522,22 @@ def invoice_edit(request, pk=None):
                 for ln in lines:
                     ln.invoice = inv
                     ln.save()
-                if request.POST.get("save_sender_default") == "1" and request.user.is_staff:
-                    business.name = sender_data["business_name"] or business.name
-                    business.owner = sender_data["owner"] or business.owner
-                    business.save(update_fields=["name", "owner"])
-                    for pf in (
-                        "street",
-                        "postal_code",
-                        "city",
-                        "email",
-                        "phone",
-                        "tax_number",
-                        "bank_name",
-                        "iban",
-                        "bic",
-                    ):
-                        setattr(profile, pf, sender_data[pf])
-                    profile.save()
-                if request.POST.get("submit_action") == "issue":
+                if save_sender_default and request.user.is_staff:
+                    save_sender_defaults(request.user, business, profile, sender_data)
+            if submit_action == "issue":
+                try:
                     inv = issue_invoice(inv.pk, request.user)
-                    messages.success(
+                except ValidationError as exc:
+                    messages.warning(
                         request,
-                        f"Rechnung {inv.number} ausgestellt, als PDF archiviert und als offener Posten angelegt.",
+                        f"Entwurf #{inv.pk} wurde gespeichert, konnte aber noch nicht ausgestellt werden: {exc.messages[0]}",
                     )
                     return redirect("invoice_detail", pk=inv.pk)
+                messages.success(
+                    request,
+                    f"Rechnung {inv.number} ausgestellt, als PDF archiviert und als offener Posten angelegt.",
+                )
+                return redirect("invoice_detail", pk=inv.pk)
             if credit_note_warning:
                 messages.warning(
                     request,
@@ -552,10 +569,17 @@ def invoice_edit(request, pk=None):
         }
         for s in ServiceItem.objects.filter(active=True)
     ]
+    preview_year = obj.issue_day.year if obj else today.year
     sender_preview = {
         **sender_data,
-        "next_number": f"{(profile.invoice_prefix or 'RE-').strip()}{today.year}-{max(1, profile.next_invoice_seq):03d}",
+        "next_number": f"{(profile.invoice_prefix or 'RE-').strip()}{preview_year}-{max(1, profile.next_invoice_seq):03d}",
     }
+    sender_details_open = sender_saved or not (
+        sender_data.get("street") and sender_data.get("city") and sender_data.get("iban")
+    )
+    text_details_open = bool(
+        form.is_bound and any(f in form.errors for f in ("vat_note", "intro_text", "outro_text"))
+    )
     return render(
         request,
         "invoice_edit.html",
@@ -567,6 +591,10 @@ def invoice_edit(request, pk=None):
             "line_error": line_error,
             "profile": profile,
             "sender_preview": sender_preview,
+            "save_sender_default": save_sender_default,
+            "sender_saved": sender_saved,
+            "sender_details_open": sender_details_open,
+            "text_details_open": text_details_open,
             "customers_data": customers_data,
             "services_data": services_data,
         },
@@ -582,6 +610,15 @@ def invoice_detail(request, pk):
     )
     profile = get_tax_profile()
     business = Business.objects.get()
+    if inv.status == "draft":
+        sender = merge_sender_snapshot(_sender_snapshot(business, profile), inv.sender_snapshot)
+    else:
+        empty_sender = dict.fromkeys(_sender_snapshot(business, profile), "")
+        sender = merge_sender_snapshot(empty_sender, inv.sender_snapshot)
+    sender["account_holder_effective"] = (
+        sender.get("account_holder") or sender.get("owner") or sender.get("business_name") or ""
+    )
+    has_bank = bool(sender.get("bank_name") or sender.get("iban") or sender.get("bic"))
     pay_form = None
     if inv.status == "issued" and inv.kind == "invoice" and inv.entry_id and inv.remaining > 0:
         pay_form = PaymentForm(
@@ -600,6 +637,8 @@ def invoice_detail(request, pk):
             "nav": "invoices",
             "inv": inv,
             "profile": profile,
+            "sender": sender,
+            "has_bank": has_bank,
             "pay_form": pay_form,
         },
     )
@@ -622,19 +661,31 @@ def invoice_issue(request, pk):
 @require_POST
 def invoice_pay(request, pk):
     inv = get_object_or_404(Invoice.objects.select_related("entry"), pk=pk)
-    form = PaymentForm(request.POST)
-    if form.is_valid():
-        c = form.cleaned_data
-        try:
-            mark_invoice_paid(inv.pk, request.user, c["day"], c["account"], c["amount"], c["key"])
-            messages.success(
-                request,
-                f"Zahlung vom {c['day']:%d.%m.%Y} für {inv.number} verbucht (wirksam im Steuerjahr {c['day'].year}).",
-            )
-        except ValidationError as exc:
-            messages.error(request, exc.messages[0])
+    if "amount" in request.POST or "key" in request.POST:
+        form = PaymentForm(request.POST)
+        if form.is_valid():
+            c = form.cleaned_data
+            try:
+                mark_invoice_paid(
+                    inv.pk,
+                    request.user,
+                    c["day"],
+                    c["account"],
+                    c["amount"],
+                    c["key"],
+                    expected_revision=c["revision"],
+                )
+                messages.success(
+                    request,
+                    f"Zahlung vom {c['day']:%d.%m.%Y} für {inv.number} verbucht (wirksam im Steuerjahr {c['day'].year}).",
+                )
+            except ValidationError as exc:
+                messages.error(request, exc.messages[0])
+        else:
+            first_err = next(iter(form.errors.values()))[0]
+            messages.error(request, first_err)
     else:
-        # Also support quick 1-click check-off from the invoice list
+        # Quick 1-click check-off from the invoice list (no PaymentForm fields posted)
         raw_day = request.POST.get("day")
         raw_account = request.POST.get("account") or Business.objects.get().account
         try:
@@ -729,20 +780,9 @@ def invoice_pdf(request, pk):
     # Preview PDF for draft without mutating state
     business = Business.objects.get()
     profile = get_tax_profile()
-    defaults = {
-        "business_name": business.name,
-        "owner": business.owner,
-        "street": profile.street,
-        "postal_code": profile.postal_code,
-        "city": profile.city,
-        "email": profile.email,
-        "phone": profile.phone,
-        "tax_number": profile.tax_number,
-        "bank_name": profile.bank_name,
-        "iban": profile.iban,
-        "bic": profile.bic,
-    }
-    inv.sender_snapshot = {**defaults, **(inv.sender_snapshot or {})}
+    inv.sender_snapshot = merge_sender_snapshot(
+        _sender_snapshot(business, profile), inv.sender_snapshot
+    )
     pdf_bytes = render_invoice_pdf(inv, list(inv.lines.all()))
     response = HttpResponse(pdf_bytes, content_type="application/pdf")
     response["Content-Disposition"] = f'inline; filename="Entwurf-{inv.pk}.pdf"'

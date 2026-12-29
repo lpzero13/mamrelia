@@ -5,6 +5,7 @@ from django.utils import timezone
 
 from .domain import check_day, euro_input
 from .models import ACCOUNTS, Asset, Customer, Entry, Invoice, ServiceItem, TaxProfile
+from .pdf import format_bic, format_iban
 from .templatetags.ui import amount
 
 
@@ -64,6 +65,7 @@ class TaxProfileForm(forms.ModelForm):
             "email",
             "phone",
             "tax_number",
+            "account_holder",
             "bank_name",
             "iban",
             "bic",
@@ -88,8 +90,9 @@ class TaxProfileForm(forms.ModelForm):
             "email": "E-Mail für Rechnungen",
             "phone": "Telefon (optional)",
             "tax_number": "Steuernummer oder USt-IdNr.",
+            "account_holder": "Kontoinhaber (optional)",
             "bank_name": "Bankname",
-            "iban": "IBAN",
+            "iban": "IBAN / Kontonummer",
             "bic": "BIC (optional)",
             "invoice_prefix": "Rechnungspräfix",
             "next_invoice_seq": "Nächste laufende Nummer",
@@ -108,6 +111,12 @@ class TaxProfileForm(forms.ModelForm):
             self.fields["other_revenue_eur"].initial = amount(
                 self.instance.other_business_revenue_cents or 0
             )
+
+    def clean_iban(self):
+        return format_iban(self.cleaned_data.get("iban"))
+
+    def clean_bic(self):
+        return format_bic(self.cleaned_data.get("bic"))
 
     def save(self, commit=True):
         obj = super().save(commit=False)

@@ -296,6 +296,7 @@ class TaxProfile(models.Model):
     email = models.CharField(max_length=120, blank=True)
     phone = models.CharField(max_length=40, blank=True)
     tax_number = models.CharField(max_length=60, blank=True)
+    account_holder = models.CharField(max_length=120, blank=True)
     bank_name = models.CharField(max_length=100, blank=True)
     iban = models.CharField(max_length=42, blank=True)
     bic = models.CharField(max_length=20, blank=True)

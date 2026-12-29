@@ -1,6 +1,26 @@
 """Zero-dependency local PDF 1.4 generator for DIN-5008 German invoices and EÜR reports."""
 
+import re
 from datetime import date
+
+
+def format_iban(raw):
+    """Format IBANs or pure numeric account numbers cleanly in uppercase 4-character blocks."""
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    compact = re.sub(r"[\s\-]+", "", text).upper()
+    if re.fullmatch(r"[A-Z]{2}[0-9]{2}[A-Z0-9]{8,30}", compact) or re.fullmatch(
+        r"[0-9]{6,34}", compact
+    ):
+        return " ".join(compact[i : i + 4] for i in range(0, len(compact), 4))[:42]
+    return re.sub(r"\s+", " ", text)[:42]
+
+
+def format_bic(raw):
+    """Normalize a BIC/SWIFT code (uppercase, no whitespace)."""
+    return re.sub(r"\s+", "", str(raw or "")).upper()[:20]
+
 
 # Approximate Helvetica (Type1) glyph widths in 1/1000 em for clean alignment & wrapping.
 _W_NARROW = set("ijlI1!|.,:;'` ")
@@ -124,6 +144,10 @@ class PDFCanvas:
         self.set_color(*color)
         self.ops.append(f"{x:.2f} {y:.2f} {w:.2f} {h:.2f} re f")
 
+    def rect_stroke(self, x, y, w, h, color=(0.86, 0.80, 0.72), width=0.6):
+        self.set_stroke(*color, width)
+        self.ops.append(f"{x:.2f} {y:.2f} {w:.2f} {h:.2f} re S")
+
     def draw_text(self, x, y, text, size=10, bold=False, color=(0.18, 0.14, 0.10), align="left"):
         font = "/F2" if bold else "/F1"
         if align == "right":
@@ -151,15 +175,17 @@ class PDFCanvas:
             extra = []
             extra.append("0.900 0.860 0.810 RG 0.50 w")
             extra.append(f"{self.LEFT:.2f} 54.00 m {self.RIGHT:.2f} 54.00 l S")
-            fy = 43.0
-            for fl in self.footer_lines[:3]:
-                extra.append(
-                    f"0.460 0.400 0.340 rg BT /F1 7.5 Tf {self.LEFT:.2f} {fy:.2f} Td "
-                    f"({_pdf_escape(fl)}) Tj ET"
-                )
-                fy -= 10.0
             pg_label = f"Seite {idx} von {total}"
             px = self.RIGHT - text_width(pg_label, 7.5, False)
+            max_first_w = px - self.LEFT - 12.0
+            fy = 43.0
+            for f_idx, fl in enumerate(self.footer_lines[:3]):
+                line_txt = wrap_text(fl, max_first_w, 7.5, False)[0] if (f_idx == 0 and fl) else fl
+                extra.append(
+                    f"0.460 0.400 0.340 rg BT /F1 7.5 Tf {self.LEFT:.2f} {fy:.2f} Td "
+                    f"({_pdf_escape(line_txt)}) Tj ET"
+                )
+                fy -= 10.0
             extra.append(
                 f"0.460 0.400 0.340 rg BT /F1 7.5 Tf {px:.2f} 43.00 Td "
                 f"({_pdf_escape(pg_label)}) Tj ET"
@@ -232,12 +258,16 @@ def render_invoice_pdf(invoice, lines):
     street = sender.get("street") or ""
     city_line = " ".join(p for p in (sender.get("postal_code"), sender.get("city")) if p)
     contact_parts = [p for p in (sender.get("email"), sender.get("phone")) if p]
+    bank_name = (sender.get("bank_name") or "").strip()
+    formatted_iban = format_iban(sender.get("iban"))
+    formatted_bic = format_bic(sender.get("bic"))
+    account_holder = (sender.get("account_holder") or owner or biz_name or "").strip()
     bank_parts = [
         p
         for p in (
-            sender.get("bank_name"),
-            f"IBAN: {sender['iban']}" if sender.get("iban") else "",
-            f"BIC: {sender['bic']}" if sender.get("bic") else "",
+            bank_name,
+            f"IBAN: {formatted_iban}" if formatted_iban else "",
+            f"BIC: {formatted_bic}" if formatted_bic else "",
         )
         if p
     ]
@@ -344,8 +374,8 @@ def render_invoice_pdf(invoice, lines):
 
     # Lines
     for idx, ln in enumerate(lines, start=1):
-        desc_lines = wrap_text(ln.description, 240, 8.5) if ln.description else []
-        title_lines = wrap_text(ln.title, 240, 9.5, bold=True)
+        desc_lines = wrap_text(ln.description, 185, 8.5) if ln.description else []
+        title_lines = wrap_text(ln.title, 185, 9.5, bold=True)
         row_h = max(18, len(title_lines) * 12.5 + len(desc_lines) * 11 + 8)
         c.ensure_space(row_h + 10)
         top_y = c.y
@@ -410,10 +440,59 @@ def render_invoice_pdf(invoice, lines):
         c.y -= 10
 
     if bank_parts and invoice.kind == "invoice":
-        c.ensure_space(36)
-        c.rect_fill(c.LEFT, c.y - 20, c.RIGHT - c.LEFT, 28, color=(0.97, 0.94, 0.88))
-        c.draw_text(c.LEFT + 10, c.y - 3, "Bankverbindung", size=8.5, bold=True, color=accent)
-        c.draw_text(c.LEFT + 10, c.y - 14, " · ".join(bank_parts), size=8.5)
+        left_rows = []
+        if account_holder:
+            left_rows.append(("Kontoinhaber", account_holder, True))
+        if bank_name:
+            left_rows.append(("Bank", bank_name, False))
+        right_rows = []
+        if formatted_iban:
+            right_rows.append(("IBAN", formatted_iban, True))
+        if formatted_bic:
+            right_rows.append(("BIC", formatted_bic, False))
+        n_rows = max(len(left_rows), len(right_rows), 1)
+        box_h = 26.0 + n_rows * 15.0
+        c.ensure_space(box_h + 12.0)
+        box_top = c.y
+        box_bottom = box_top - box_h
+        box_w = c.RIGHT - c.LEFT
+        c.rect_fill(c.LEFT, box_bottom, box_w, box_h, color=(0.97, 0.94, 0.88))
+        c.rect_stroke(c.LEFT, box_bottom, box_w, box_h, color=(0.86, 0.80, 0.72), width=0.6)
+        c.rect_fill(c.LEFT, box_bottom, 3.0, box_h, color=accent)
+        c.draw_text(c.LEFT + 12, box_top - 14, "Bankverbindung", size=9.0, bold=True, color=accent)
+        if invoice.number:
+            c.draw_text(
+                c.RIGHT - 10,
+                box_top - 14,
+                f"Verwendungszweck: {invoice.number}",
+                size=8.0,
+                color=sub,
+                align="right",
+            )
+        c.line(
+            c.LEFT + 12,
+            box_top - 20,
+            c.RIGHT - 10,
+            box_top - 20,
+            color=(0.88, 0.83, 0.75),
+            width=0.5,
+        )
+        for idx in range(n_rows):
+            ry = box_top - 33.0 - idx * 15.0
+            if idx < len(left_rows):
+                lbl, val, is_bold = left_rows[idx]
+                c.draw_text(c.LEFT + 12, ry, lbl, size=8.0, color=sub)
+                val_size = 8.8 if text_width(val, 8.8, is_bold) <= 152 else 7.8
+                val_text = wrap_text(val, 152, val_size, is_bold)[0] if val else ""
+                c.draw_text(c.LEFT + 72, ry, val_text, size=val_size, bold=is_bold)
+            if idx < len(right_rows):
+                lbl, val, is_bold = right_rows[idx]
+                c.draw_text(292.0, ry, lbl, size=8.0, color=sub)
+                val_size = 9.0 if (lbl == "IBAN" and len(val) <= 27) else 8.4
+                if text_width(val, val_size, is_bold) > (c.RIGHT - 334.0):
+                    val_size = 7.8
+                c.draw_text(324.0, ry, val, size=val_size, bold=is_bold)
+        c.y = box_bottom - 10.0
 
     return c.build()
 
@@ -438,14 +517,28 @@ def render_euer_summary_pdf(year, business, euer_data, vat_check):
     # Key figures
     summary_rows = [
         ("Betriebseinnahmen (Zahlungen)", eur_str(euer_data["income_cents"])),
-        ("Laufende Betriebsausgaben (ohne Anlagen)", eur_str(euer_data["operating_cost_cents"])),
-        ("Absetzung für Abnutzung (AfA / GWG)", eur_str(euer_data["afa_cents"])),
-        ("Anlagenabgänge (Restbuchwert)", eur_str(euer_data["disposal_book_cents"])),
-        ("Anlagenabgänge (Verkaufserlös)", eur_str(euer_data["disposal_proceeds_cents"])),
-        ("Vorläufiges EÜR-Ergebnis", eur_str(euer_data["profit_cents"])),
-        ("Private Einlagen (gewinnneutral)", eur_str(euer_data["deposit_cents"])),
-        ("Private Entnahmen (gewinnneutral)", eur_str(euer_data["draw_cents"])),
     ]
+    if euer_data.get("exempt_in_cents"):
+        summary_rows.append(
+            (
+                "Abzgl. steuerfreie Einnahmen (§ 3 Nr. 26/26a EStG, KZ 240)",
+                eur_str(-euer_data["exempt_in_cents"]),
+            )
+        )
+    summary_rows.extend(
+        [
+            (
+                "Laufende Betriebsausgaben (ohne Anlagen)",
+                eur_str(euer_data["operating_cost_cents"]),
+            ),
+            ("Absetzung für Abnutzung (AfA / GWG)", eur_str(euer_data["afa_cents"])),
+            ("Anlagenabgänge (Restbuchwert)", eur_str(euer_data["disposal_book_cents"])),
+            ("Anlagenabgänge (Verkaufserlös)", eur_str(euer_data["disposal_proceeds_cents"])),
+            ("Vorläufiges EÜR-Ergebnis", eur_str(euer_data["profit_cents"])),
+            ("Private Einlagen (gewinnneutral)", eur_str(euer_data["deposit_cents"])),
+            ("Private Entnahmen (gewinnneutral)", eur_str(euer_data["draw_cents"])),
+        ]
+    )
     for label, val in summary_rows:
         is_total = label.startswith("Vorläufiges")
         if is_total:

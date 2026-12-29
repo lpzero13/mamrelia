@@ -45,8 +45,8 @@ Der Browser hält nur Einstellungen zur Darstellung und Cookies. Die Datenbank i
 | [domain.py](../ledger/domain.py), [extract.py](../ledger/extract.py), [invoicing.py](../ledger/invoicing.py), [pdf.py](../ledger/pdf.py), [euer.py](../ledger/euer.py), [income_tax.py](../ledger/income_tax.py) | Zahlungsprüfung, 3-stufige Belegerkennung (ZUGFeRD/XRechnung-XML, PDF-Text, lokales OCR + Partner-Gedächtnis), Jahresberechnung, lokale PDF-Erzeugung, §-19-Prüfung, AfA/AVEÜR, EÜR, zustandslose §-32a-EStG-Prognose und ZIP-Export | Lokale Verarbeitung ohne externe Cloud-APIs; Originalbytes bleiben unverändert |
 | [backup.py](../ledger/backup.py) | SQLite-Kopie, Verschlüsselung, Prüfung, Wiederherstellung, Probe und Erfolgsnachweis | Kennt konkrete Tabellen-, Spalten-, Trigger- und Aktionsnamen |
 | [demo.py](../ledger/demo.py) | Beispieldatensatz in einer frischen Demo | Erstellt Verwaltungskonto, Buchungen, Steuerprofil, Kunden, Leistungen, offene Rechnung und Anlage |
-| [ui.py](../ledger/templatetags/ui.py) | Deutsche Betragsdarstellung und Einbettung lokaler SVG-Symbole | Als globale Templatebibliothek registriert |
-| [0001_initial.py](../ledger/migrations/0001_initial.py) bis [0005_protect_issued.py](../ledger/migrations/0005_protect_issued.py) | Schema und 11 SQLite-Schutztrigger (inkl. ausgestellte Rechnungen und Jahresabschlüsse) | Historische Migrationsstände und alte Sicherungen bleiben prüfbar |
+| [ui.py](../ledger/templatetags/ui.py) | Deutsche Betragsdarstellung, IBAN-4er-Formatierung (`iban_fmt`) und Einbettung lokaler SVG-Symbole | Als globale Templatebibliothek registriert |
+| [0001_initial.py](../ledger/migrations/0001_initial.py) bis [0006_taxprofile_account_holder.py](../ledger/migrations/0006_taxprofile_account_holder.py) | Schema (inkl. `TaxProfile.account_holder`) und 11 SQLite-Schutztrigger (inkl. ausgestellte Rechnungen und Jahresabschlüsse) | Historische Migrationsstände und alte Sicherungen bleiben prüfbar |
 | [test_backup.py](../tests/test_backup.py) | Status, Speicherfehler, Schema, Kette und CLI-Wiederanlauf | [Hilfsprozess](../tests/restore_flow.py) setzt auf dem historischen Schema auf |
 | [test_ledger.py](../tests/test_ledger.py) | Ausführbare Grundfälle | Nutzt Django-Testdatenbank und eigenen schnellen Test-Passworthasher |
 
@@ -87,9 +87,9 @@ B = angemeldetes Buchhaltungskonto oder Verwaltung. V = nur Verwaltung über `is
 | `refund` | `/vorgang/<pk>/erstattung/` | V · POST für wirtschaftliche Rückzahlung im tatsächlichen Zahlungsjahr |
 | `invoices` | `/rechnungen/` | B · Gemeinsame Monatsübersicht für Einnahmen & eigene Rechnungen mit Filtern und direktem Abhaken |
 | `expenses` | `/ausgaben/` | B · Nach Monaten gruppierte Ausgabenübersicht mit Jahres-, Kategorie-, Statusfilter und direktem Abhaken |
-| `invoice_new` | `/rechnungen/neu/` | B · Neuen Rechnungsentwurf anlegen oder direkt ausstellen |
-| `invoice_detail` | `/rechnungen/<pk>/` | B · Rechnungsansicht, PDF-Abruf, Zahlungseingang und Storno |
-| `invoice_edit` | `/rechnungen/<pk>/bearbeiten/` | B · Rechnungsentwurf bearbeiten |
+| `invoice_new` | `/rechnungen/neu/` | B · Neuen Rechnungsentwurf anlegen oder direkt ausstellen; V · Absender- & Bankdaten direkt oder beim Speichern als Standard sichern |
+| `invoice_detail` | `/rechnungen/<pk>/` | B · Rechnungsansicht inkl. Absender-/Bankdaten, PDF-Abruf, Zahlungseingang und Storno |
+| `invoice_edit` | `/rechnungen/<pk>/bearbeiten/` | B · Rechnungsentwurf bearbeiten; V · Absender- & Bankdaten als Standard sichern |
 | `invoice_issue` | `/rechnungen/<pk>/ausstellen/` | B · POST vergibt Nummer, friert Daten ein, archiviert PDF und legt offenen Posten an |
 | `invoice_pay` | `/rechnungen/<pk>/bezahlt/` | B · POST verbucht Zahlungseingang mit Zahlungsdatum und Konto |
 | `invoice_unpay` | `/rechnungen/<pk>/offen/` | B · POST setzt eine versehentlich abgehakte Zahlung protokolliert zurück (Rechnung wieder offen) |

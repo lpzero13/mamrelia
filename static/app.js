@@ -1,6 +1,27 @@
 (() => {
   const root = document.documentElement;
   const byId = id => document.getElementById(id);
+
+  // Parse German (1.234,56 / 12,50) and dot-decimal (1.5 / 12.50 / 45000.50) numbers consistently.
+  function parseLocaleNumber(raw, allowSigned = false) {
+    const s = String(raw ?? '').trim().replace(/\s+/g, '');
+    if (!s) return null;
+    const neg = allowSigned && s.startsWith('-');
+    const body = allowSigned ? s.replace(/^[+-]/, '') : s;
+    let normalized;
+    if (/^[1-9]\d{0,2}(?:\.\d{3})+(?:,\d+)?$/.test(body)) {
+      normalized = body.replace(/\./g, '').replace(',', '.');
+    } else if (/^\d+,\d+$/.test(body)) {
+      normalized = body.replace(',', '.');
+    } else if (/^\d+(?:\.\d+)?$/.test(body)) {
+      normalized = body;
+    } else {
+      return NaN;
+    }
+    const v = Number(normalized);
+    if (!Number.isFinite(v)) return NaN;
+    return neg ? -v : v;
+  }
   byId('mode').onclick = () => {
     root.dataset.mode = root.dataset.mode === 'dark' ? 'light' : 'dark';
     try { localStorage.setItem('mamrelia-mode', root.dataset.mode); } catch {}
@@ -96,13 +117,13 @@
       }
     }
 
-    function update() {
+    function update(autoReveal = false) {
       const current = category.value;
       const std = stdGroups[kind.value] || {};
       const ext = extGroups[kind.value] || {};
       const hasExt = Object.keys(ext).length > 0;
       if (toggleWrap) toggleWrap.hidden = !hasExt;
-      if (showAll && hasExt && current in ext) showAll.checked = true;
+      if (autoReveal && showAll && hasExt && current in ext) showAll.checked = true;
       const includeExt = hasExt && showAll?.checked;
 
       byId('id_title').placeholder = {income:'z. B. Gruppenkurs',cost:'z. B. Miete Kursraum',deposit:'z. B. Startkapital',draw:'z. B. Privatentnahme'}[kind.value] || '';
@@ -122,15 +143,15 @@
       if (kind.value !== 'cost') byId('id_percent').value = '100';
       updateHint();
     }
-    kind.onchange = update;
+    kind.onchange = () => update(false);
     category.onchange = updateHint;
-    if (showAll) showAll.onchange = update;
+    if (showAll) showAll.onchange = () => update(false);
     byId('entry')?.addEventListener('mamrelia:apply-category', event => {
       const detail = event.detail || {};
       if (detail.kind && detail.kind in stdGroups) kind.value = detail.kind;
       const ext = extGroups[kind.value] || {};
       if (detail.category && showAll && detail.category in ext) showAll.checked = true;
-      update();
+      update(false);
       if (detail.category) {
         for (const opt of category.options) {
           if (opt.value === detail.category) {
@@ -141,7 +162,7 @@
       }
       updateHint();
     });
-    update();
+    update(true);
     const box = byId('id_pay_now');
     if (box) {
       box.onchange = () => { byId('paid').hidden = !box.checked; };
@@ -288,6 +309,65 @@
       });
     }
   }
+  // Format IBAN in 4-character blocks (e.g. DE00 1234 5678 0000 0000 00) and BIC uppercase.
+  function formatIbanValue(raw) {
+    const clean = String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 34);
+    return clean.replace(/(.{4})(?=.)/g, '$1 ');
+  }
+
+  function formatBicValue(raw) {
+    return String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 20);
+  }
+
+  function bindBankCodeInputs() {
+    for (const el of document.querySelectorAll('[data-iban="1"], #id_sender_iban, #id_iban')) {
+      if (el.value) el.value = formatIbanValue(el.value);
+      const applyIban = () => {
+        const before = el.value;
+        const caret = el.selectionStart ?? before.length;
+        const alnumBefore = before.slice(0, caret).replace(/[^A-Za-z0-9]/g, '').length;
+        const formatted = formatIbanValue(before);
+        if (formatted === before) return;
+        el.value = formatted;
+        let pos = 0;
+        let seen = 0;
+        while (pos < formatted.length && seen < alnumBefore) {
+          if (/[A-Z0-9]/.test(formatted[pos])) seen += 1;
+          pos += 1;
+        }
+        try { el.setSelectionRange(pos, pos); } catch {}
+      };
+      el.addEventListener('input', applyIban);
+      el.addEventListener('blur', () => {
+        const formatted = formatIbanValue(el.value);
+        if (formatted !== el.value) {
+          el.value = formatted;
+          el.dispatchEvent(new Event('input', {bubbles: true}));
+        }
+      });
+    }
+    for (const el of document.querySelectorAll('[data-bic="1"], #id_sender_bic, #id_bic')) {
+      if (el.value) el.value = formatBicValue(el.value);
+      el.addEventListener('input', () => {
+        const before = el.value;
+        const caret = el.selectionStart ?? before.length;
+        const alnumBefore = before.slice(0, caret).replace(/[^A-Za-z0-9]/g, '').length;
+        const formatted = formatBicValue(before);
+        if (formatted === before) return;
+        el.value = formatted;
+        try { el.setSelectionRange(alnumBefore, alnumBefore); } catch {}
+      });
+      el.addEventListener('blur', () => {
+        const formatted = formatBicValue(el.value);
+        if (formatted !== el.value) {
+          el.value = formatted;
+          el.dispatchEvent(new Event('input', {bubbles: true}));
+        }
+      });
+    }
+  }
+  bindBankCodeInputs();
+
   const invForm = byId('invoice-form');
   if (invForm) {
     const customers = JSON.parse(byId('customers-data')?.textContent || '{}');
@@ -301,8 +381,7 @@
     const liveTotal = byId('invoice-live-total');
 
     function parseGermanNumber(raw) {
-      const s = String(raw || '').trim().replace(/\./g, '').replace(',', '.');
-      const v = Number(s);
+      const v = parseLocaleNumber(raw, false);
       return Number.isFinite(v) && v > 0 ? v : 0;
     }
 
@@ -413,7 +492,7 @@
       setOptText('pv-vatnote', 'id_vat_note');
       setOptText('pv-outro', 'id_outro_text');
 
-      // Sync editable sender / Leistende(r) fields into live A4 preview
+      // Sync editable sender / Leistende(r) & structured bank fields into live A4 preview
       const sVal = id => byId(id)?.value.trim() || '';
       const sBrand = sVal('id_sender_business_name');
       const sOwner = sVal('id_sender_owner');
@@ -422,11 +501,12 @@
       const sEmail = sVal('id_sender_email');
       const sPhone = sVal('id_sender_phone');
       const sTax = sVal('id_sender_tax_number');
-      const sBank = [
-        sVal('id_sender_bank_name'),
-        sVal('id_sender_iban') ? 'IBAN: ' + sVal('id_sender_iban') : '',
-        sVal('id_sender_bic') ? 'BIC: ' + sVal('id_sender_bic') : '',
-      ].filter(Boolean).join(' · ');
+      const sHolderExplicit = sVal('id_sender_account_holder');
+      const sHolder = sHolderExplicit || sOwner || sBrand;
+      const sBankName = sVal('id_sender_bank_name');
+      const sIban = formatIbanValue(sVal('id_sender_iban'));
+      const sBic = formatBicValue(sVal('id_sender_bic'));
+      const hasBank = Boolean(sHolderExplicit || sBankName || sIban || sBic);
 
       if (byId('pv-brand')) byId('pv-brand').textContent = sBrand || 'Betrieb';
       if (byId('pv-owner')) byId('pv-owner').textContent = sOwner;
@@ -444,8 +524,15 @@
       }
       if (byId('pv-taxnum-row')) byId('pv-taxnum-row').hidden = !sTax;
       if (byId('pv-taxnum')) byId('pv-taxnum').textContent = sTax;
-      if (byId('pv-bank-box')) byId('pv-bank-box').hidden = !sBank;
-      if (byId('pv-bank')) byId('pv-bank').textContent = sBank;
+      if (byId('pv-bank-box')) byId('pv-bank-box').hidden = !hasBank;
+      if (byId('pv-bank-holder-row')) byId('pv-bank-holder-row').hidden = !sHolder;
+      if (byId('pv-bank-holder')) byId('pv-bank-holder').textContent = sHolder;
+      if (byId('pv-bank-name-row')) byId('pv-bank-name-row').hidden = !sBankName;
+      if (byId('pv-bank-name')) byId('pv-bank-name').textContent = sBankName;
+      if (byId('pv-bank-iban-row')) byId('pv-bank-iban-row').hidden = !sIban;
+      if (byId('pv-bank-iban')) byId('pv-bank-iban').textContent = sIban;
+      if (byId('pv-bank-bic-row')) byId('pv-bank-bic-row').hidden = !sBic;
+      if (byId('pv-bank-bic')) byId('pv-bank-bic').textContent = sBic;
     }
 
     function addLine(preset = {}) {
@@ -480,6 +567,7 @@
     const svcPicker = byId('service-picker');
     if (svcPicker) {
       svcPicker.onchange = () => {
+        if (svcPicker.value === '') return;
         const s = services[Number(svcPicker.value)];
         if (s) {
           const rows = container.querySelectorAll('.inv-line');
@@ -508,8 +596,90 @@
         updatePreview();
       }
     });
-    invForm.addEventListener('input', updatePreview);
+    invForm.addEventListener('input', event => {
+      if (event.target instanceof HTMLInputElement && event.target.name?.startsWith('sender_')) {
+        const fb = byId('sender-save-feedback');
+        if (fb) fb.hidden = true;
+      }
+      updatePreview();
+    });
     invForm.addEventListener('change', updatePreview);
+
+    const saveSenderBtn = byId('save-sender-now');
+    const saveFeedback = byId('sender-save-feedback');
+    const saveFeedbackText = byId('sender-save-feedback-text');
+    async function saveSenderNow() {
+      if (!saveSenderBtn || saveSenderBtn.disabled) return;
+      saveSenderBtn.disabled = true;
+      const origNodes = Array.from(saveSenderBtn.childNodes);
+      saveSenderBtn.textContent = 'Speichert …';
+      try {
+        const fd = new FormData(invForm);
+        fd.set('submit_action', 'save_sender');
+        const response = await fetch(invForm.action || window.location.href, {
+          method: 'POST',
+          headers: {
+            'X-Requested-With': 'XMLHttpRequest',
+            'Accept': 'application/json',
+          },
+          body: fd,
+        });
+        const data = await response.json().catch(() => null);
+        if (!response.ok || !data || !data.ok) {
+          throw new Error(data?.message || 'Absender- und Bankdaten konnten nicht gespeichert werden.');
+        }
+        if (data.sender && typeof data.sender === 'object') {
+          for (const [key, val] of Object.entries(data.sender)) {
+            const el = byId(`id_sender_${key}`);
+            if (el && typeof val === 'string') {
+              el.value = key === 'iban' ? formatIbanValue(val) : key === 'bic' ? formatBicValue(val) : val;
+            }
+          }
+        }
+        updatePreview();
+        if (saveFeedback && saveFeedbackText) {
+          saveFeedback.className = 'alert success sender-feedback';
+          saveFeedbackText.textContent = data.message || 'Absender- und Bankdaten als neuen Standard gespeichert.';
+          saveFeedback.hidden = false;
+        }
+      } catch (err) {
+        if (saveFeedback && saveFeedbackText) {
+          saveFeedback.className = 'alert error sender-feedback';
+          saveFeedbackText.textContent = err?.message || 'Speichern fehlgeschlagen. Bitte erneut versuchen.';
+          saveFeedback.hidden = false;
+        }
+      } finally {
+        saveSenderBtn.replaceChildren(...origNodes);
+        saveSenderBtn.disabled = false;
+      }
+    }
+
+    if (saveSenderBtn) {
+      saveSenderBtn.addEventListener('click', event => {
+        event.preventDefault();
+        saveSenderNow();
+      });
+    }
+
+    // Prevent Enter inside recipient/line inputs from triggering save_sender (first submit button in DOM).
+    invForm.addEventListener('keydown', event => {
+      if (event.key !== 'Enter') return;
+      const target = event.target;
+      if (!(target instanceof HTMLInputElement)) return;
+      if (target.type === 'submit' || target.type === 'button' || target.type === 'checkbox') return;
+      if (target.name?.startsWith('sender_') && saveSenderBtn) {
+        event.preventDefault();
+        saveSenderNow();
+      } else {
+        const draftBtn = invForm.querySelector('button[name="submit_action"][value="draft"]');
+        if (draftBtn) {
+          event.preventDefault();
+          if (typeof invForm.requestSubmit === 'function') invForm.requestSubmit(draftBtn);
+          else draftBtn.click();
+        }
+      }
+    });
+
     updatePreview();
   }
   const taxCalc = byId('tax-calc');
@@ -517,13 +687,11 @@
     const t = JSON.parse(byId('tax-tariff-data').textContent);
     const fmtEur = c => (c < 0 ? '−' : '') + (Math.abs(c) / 100).toLocaleString('de-DE', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' €';
     const parseEurCents = (id, allowSigned = false) => {
-      const raw = (byId(id)?.value || '').trim().replace(/\s+/g, '');
+      const raw = (byId(id)?.value || '').trim();
       if (!raw) return null;
-      const neg = allowSigned && raw.startsWith('-');
-      const cleaned = raw.replace(/^[+-]/, '').replace(/\./g, '').replace(',', '.');
-      const num = Number(cleaned);
-      if (!Number.isFinite(num) || num < 0) return 0;
-      return (neg ? -1 : 1) * Math.round(num * 100);
+      const num = parseLocaleNumber(raw, allowSigned);
+      if (!Number.isFinite(num) || (!allowSigned && num < 0)) return 0;
+      return Math.round(num * 100);
     };
 
     const estGrundtarif = zveEur => {
@@ -749,6 +917,10 @@
     const num = Number(normalized);
     if (!Number.isFinite(num)) return;
     const formatted = num.toLocaleString('de-DE', {minimumFractionDigits: 2, maximumFractionDigits: 2});
-    el.value = (neg && num > 0 ? '-' : '') + formatted;
+    const nextVal = (neg && num > 0 ? '-' : '') + formatted;
+    if (el.value !== nextVal) {
+      el.value = nextVal;
+      el.dispatchEvent(new Event('input', {bubbles: true}));
+    }
   }, true);
 })();

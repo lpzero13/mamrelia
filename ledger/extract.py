@@ -616,6 +616,16 @@ def extract_receipt_data(data, filename):
         except (PdfReadError, OSError, ValueError, TypeError):
             return {**result, "ok": False, "warning": "PDF konnte nicht gelesen werden."}
 
+        if getattr(reader, "is_encrypted", False):
+            return {
+                **result,
+                "ok": False,
+                "warning": (
+                    "Das PDF ist passwortgeschützt und kann nicht automatisch ausgelesen werden. "
+                    "Die Datei kann trotzdem als Original gespeichert werden."
+                ),
+            }
+
         embedded = _extract_embedded_xml_from_pdf(reader)
         if embedded:
             result.update(
@@ -625,8 +635,17 @@ def extract_receipt_data(data, filename):
             )
             return result
 
+        try:
+            pages_text = list(reader.pages[:5])
+        except (PdfReadError, KeyError, ValueError, TypeError, AttributeError, NotImplementedError):
+            return {
+                **result,
+                "ok": False,
+                "warning": "PDF-Seiten konnten nicht gelesen werden. Bitte Felder manuell ausfüllen.",
+            }
+
         page_texts = []
-        for page in reader.pages[:5]:
+        for page in pages_text:
             try:
                 txt = page.extract_text() or ""
                 if txt.strip():
@@ -647,7 +666,7 @@ def extract_receipt_data(data, filename):
         # Stage 3 fallback for scanned image-only PDFs: extract embedded images and OCR
         ocr_chunks = []
         ocr_warn = ""
-        for page in reader.pages[:2]:
+        for page in pages_text[:2]:
             try:
                 imgs = list(page.images)[:2]
             except (
@@ -668,7 +687,14 @@ def extract_receipt_data(data, filename):
                         break
                     if txt and txt.strip():
                         ocr_chunks.append(txt)
-                except (ValidationError, OSError, ValueError, TypeError):
+                except (
+                    ValidationError,
+                    PdfReadError,
+                    OSError,
+                    ValueError,
+                    TypeError,
+                    NotImplementedError,
+                ):
                     continue
             if ocr_warn:
                 break

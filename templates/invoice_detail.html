@@ -156,6 +156,58 @@
     </section>
     {% endif %}
 
+    <section class="sheet stack">
+      <h2>{% icon "building-2" %}Leistende(r) &amp; Bankverbindung</h2>
+      <dl class="compact-dl">
+        {% if sender.business_name %}<dt>Betrieb</dt><dd>{{ sender.business_name }}</dd>{% endif %}
+        {% if sender.owner %}<dt>Inhaber(in)</dt><dd>{{ sender.owner }}</dd>{% endif %}
+        {% if sender.street or sender.postal_code or sender.city %}
+        <dt>Anschrift</dt><dd>{% if sender.street %}{{ sender.street }}{% endif %}{% if sender.street and sender.postal_code or sender.street and sender.city %}
+{% endif %}{{ sender.postal_code }}{% if sender.postal_code and sender.city %} {% endif %}{{ sender.city }}</dd>
+        {% endif %}
+        {% if sender.tax_number %}<dt>Steuernummer</dt><dd class="mono">{{ sender.tax_number }}</dd>{% endif %}
+        {% if sender.email %}<dt>E-Mail</dt><dd>{{ sender.email }}</dd>{% endif %}
+        {% if sender.phone %}<dt>Telefon</dt><dd>{{ sender.phone }}</dd>{% endif %}
+      </dl>
+
+      {% if has_bank %}
+      <div class="bank-summary">
+        <div class="bank-summary-head">
+          <b>{% icon "landmark" %}Bankverbindung</b>
+          {% if inv.number %}<span class="chip neutral">Verwendungszweck: {{ inv.number }}</span>{% endif %}
+        </div>
+        <div class="bank-summary-grid">
+          {% if sender.account_holder_effective %}
+          <div class="bank-summary-item">
+            <span class="bank-label">Kontoinhaber</span>
+            <span class="bank-value">{{ sender.account_holder_effective }}</span>
+          </div>
+          {% endif %}
+          {% if sender.bank_name %}
+          <div class="bank-summary-item">
+            <span class="bank-label">Bank</span>
+            <span class="bank-value">{{ sender.bank_name }}</span>
+          </div>
+          {% endif %}
+          {% if sender.iban %}
+          <div class="bank-summary-item bank-summary-iban">
+            <span class="bank-label">IBAN</span>
+            <span class="bank-value mono">{{ sender.iban|iban_fmt }}</span>
+          </div>
+          {% endif %}
+          {% if sender.bic %}
+          <div class="bank-summary-item">
+            <span class="bank-label">BIC</span>
+            <span class="bank-value mono">{{ sender.bic }}</span>
+          </div>
+          {% endif %}
+        </div>
+      </div>
+      {% elif inv.status == "draft" %}
+      <p class="hint">Noch keine Bankverbindung hinterlegt. <a class="link" href="{% url 'invoice_edit' inv.pk %}">Im Entwurf ergänzen</a></p>
+      {% endif %}
+    </section>
+
     {% if inv.status == "issued" and inv.kind == "invoice" and user.is_staff %}
     <details class="sheet">
       <summary>Stornorechnung erstellen</summary>

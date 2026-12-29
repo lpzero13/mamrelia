@@ -46,7 +46,10 @@ button:hover,.btn:hover{background:var(--soft)}
 .wide{width:100%}
 .right{text-align:right}
 .chip{display:inline-flex;gap:5px;min-width:24px;min-height:23px;justify-content:center;align-items:center;padding:3px 8px;border-radius:8px;color:var(--accent);background:var(--soft);letter-spacing:normal;font-size:12px;line-height:1.35;font-weight:640}
-.chip.amber,.alert.warning,.alert.error,.glyph.warm{background:var(--sand);color:var(--gold)}
+.chip.amber,.alert.warning,.glyph.warm{background:var(--sand);color:var(--gold)}
+.alert.error{background:color-mix(in srgb,var(--red) 14%,var(--panel));color:var(--red);border:1px solid color-mix(in srgb,var(--red) 32%,transparent)}
+.alert.success{background:color-mix(in srgb,var(--bar) 18%,var(--panel));color:var(--fg);border:1px solid color-mix(in srgb,var(--bar) 42%,transparent)}
+.alert.success svg{color:var(--bar)}
 .chip.danger-chip{background:color-mix(in srgb,var(--red) 18%,transparent);color:var(--red)}
 .chip.neutral{background:var(--bg);color:var(--sub)}
 .alert{padding:14px 16px;border-radius:13px;display:flex;gap:10px;align-items:center;background:var(--soft);color:var(--accent);font-size:14px}
@@ -413,6 +416,7 @@ a.bar:hover,a.bar:focus-visible{background:color-mix(in srgb,var(--soft) 55%, tr
 .inline-pay input,.inline-pay select{min-height:40px;margin-top:4px}
 .inv-line{display:flex;flex-direction:column;gap:8px;padding:12px;background:var(--bg);border-radius:13px}
 .inv-line-grid{display:grid;grid-template-columns:minmax(0,2.4fr) 78px 100px 115px auto 38px;gap:10px;align-items:end}
+#invoice-form[data-vat-standard="0"] .inv-line-grid{grid-template-columns:minmax(0,2.4fr) 78px 100px 115px 38px}
 .inv-line-grid label{margin:0;font-size:12.5px}
 .inv-line-grid input,.inv-line-grid select{margin-top:4px;min-height:40px}
 progress.meter{display:block;width:100%;height:9px;border:0;border-radius:999px;background:var(--bg);accent-color:var(--accent);overflow:hidden}
@@ -427,7 +431,7 @@ progress.meter.danger::-webkit-progress-value{background:var(--red)}
 progress.meter.danger::-moz-progress-bar{background:var(--red)}
 code{font-family:ui-monospace,Consolas,monospace;font-size:12.5px;background:var(--bg);padding:2px 6px;border-radius:6px}
 @media(max-width:770px){
-  .inv-line-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .inv-line-grid,#invoice-form[data-vat-standard="0"] .inv-line-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
   .inv-line-grid label:first-child{grid-column:1/-1}
   .quick-pay{padding-left:0!important}
 }
@@ -460,12 +464,62 @@ code{font-family:ui-monospace,Consolas,monospace;font-size:12.5px;background:var
 .paper-totals{margin-left:auto;max-width:210px;font-size:10.5px}
 .paper-totals>div{display:flex;justify-content:space-between;padding:2px 0;color:#766556}
 .paper-grand{border-top:1.5px solid #9a6b29;margin-top:4px;padding-top:5px!important;font-size:12px;font-weight:720;color:#9a6b29!important}
-.paper-bank{background:#f7efe1;border-radius:7px;padding:8px 10px;font-size:9.5px;color:#3d2f23;margin-top:10px}
-.paper-bank b{display:block;color:#9a6b29;margin-bottom:2px}
+.paper-bank{background:#f7efe1;border:1px solid #e7ddd0;border-radius:8px;padding:9px 11px;font-size:9.5px;color:#3d2f23;margin-top:10px}
+.paper-bank-head{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:4px 10px;padding-bottom:5px;margin-bottom:6px;border-bottom:1px solid #e7ddd0}
+.paper-bank-head b{color:#9a6b29;font-size:9.5px;margin:0}
+.paper-bank-ref{color:#766556;font-size:8.5px}
+.paper-bank-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:6px 14px}
+.paper-bank-col{display:flex;flex-direction:column;gap:5px;min-width:0}
+.paper-bank-item{display:flex;flex-direction:column;gap:1px;min-width:0}
+.paper-bank-item>span:first-child{font-size:7.8px;text-transform:uppercase;letter-spacing:.05em;color:#766556;font-weight:600}
+.paper-bank-item b{font-size:9.5px;color:#2e2319;font-weight:660;margin:0}
+.paper-bank-item .paper-bank-val{font-size:9.5px;color:#3d2f23}
+.paper-bank-item .mono{font-size:9.5px;letter-spacing:.04em}
 .winner{border:2px solid var(--accent)!important}
 @media(max-width:1150px){
   .invoice-workspace{grid-template-columns:minmax(0,1fr)}
   .preview-panel{position:static}
+}
+
+/* Structured sender, bank card & detail summary */
+.subcard{background:var(--bg);border:1px solid var(--line);border-radius:15px;padding:16px 18px;display:flex;flex-direction:column;gap:14px}
+.subcard-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
+.subcard-head h3{margin:0;display:flex;align-items:center;gap:8px;font-size:15px;font-weight:660;letter-spacing:-.015em;color:var(--fg)}
+.subcard-head h3 svg{width:17px;height:17px;color:var(--accent)}
+.bank-code-row{display:grid;grid-template-columns:minmax(0,1.85fr) minmax(0,1fr);gap:16px 18px;align-items:start}
+.bank-code-row>div{display:flex;flex-direction:column;min-width:0}
+.bank-code-row .helptext{order:3;margin-top:5px}
+.bank-code-row .errorlist{order:4}
+.mono,.mono-input,#id_iban,#id_bic,#id_sender_iban,#id_sender_bic{font-family:ui-monospace,"Cascadia Mono",Consolas,monospace;font-variant-numeric:tabular-nums;letter-spacing:.04em}
+.iban-input,#id_iban,#id_sender_iban{letter-spacing:.06em;font-weight:560}
+.bic-input,#id_bic,#id_sender_bic{text-transform:uppercase}
+.sender-details{margin-top:0!important}
+.sender-save-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 16px;padding-top:14px;border-top:1px solid var(--line)}
+.sender-default-check{flex:1 1 250px;font-size:13.5px;font-weight:500;margin:0;cursor:pointer;line-height:1.4}
+.btn-save-sender{border-color:color-mix(in srgb,var(--accent) 45%,var(--line));background:color-mix(in srgb,var(--soft) 65%,var(--panel));color:var(--accent)}
+.btn-save-sender:hover{background:var(--soft);border-color:var(--accent)}
+.btn-save-sender:disabled{opacity:.65;cursor:wait}
+.sender-feedback{margin:0}
+.compact-dl{margin-top:4px}
+.bank-summary{background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:14px 16px;display:flex;flex-direction:column;gap:12px}
+.bank-summary-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding-bottom:9px;border-bottom:1px solid var(--line)}
+.bank-summary-head b{display:inline-flex;align-items:center;gap:7px;font-size:14px;color:var(--fg)}
+.bank-summary-head b svg{width:16px;height:16px;color:var(--accent)}
+.bank-summary-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px}
+.bank-summary-item{display:flex;flex-direction:column;gap:2px;min-width:0}
+.bank-summary-iban{grid-column:1/-1}
+.bank-label{font-size:11.5px;color:var(--sub);font-weight:540}
+.bank-value{font-size:13.5px;color:var(--fg);font-weight:620;overflow-wrap:anywhere}
+.bank-value.mono{font-size:14px;letter-spacing:.05em}
+@media(max-width:770px){
+  .bank-code-row{grid-template-columns:minmax(0,1fr)}
+  .sender-save-bar .btn-save-sender{width:100%}
+}
+@media(max-width:595px){
+  .bank-summary-grid,.paper-bank-grid{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:400px){
+  .subcard,.bank-summary{padding:12px 13px}
 }
 
 /* Clean live tax calculator */

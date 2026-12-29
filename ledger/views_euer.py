@@ -100,7 +100,12 @@ def asset_detail(request, pk):
     if request.method == "POST":
         _staff(request)
         action = request.POST.get("action")
-        if action == "dispose" and not asset.disposal_day and disposal_form.is_valid():
+        if (
+            action == "dispose"
+            and not asset.void
+            and not asset.disposal_day
+            and disposal_form.is_valid()
+        ):
             d = disposal_form.cleaned_data
             if d["disposal_day"] < asset.purchase_day:
                 disposal_form.add_error(
@@ -124,9 +129,15 @@ def asset_detail(request, pk):
                 return redirect("asset_detail", pk=asset.pk)
         elif action == "void" and not asset.void:
             with transaction.atomic():
+                old_entry_id = asset.entry_id
                 asset.void = True
-                asset.save(update_fields=["void"])
-                record(request.user, "Anlage storniert", data={"asset_id": asset.pk})
+                asset.entry = None
+                asset.save(update_fields=["void", "entry"])
+                record(
+                    request.user,
+                    "Anlage storniert",
+                    data={"asset_id": asset.pk, "released_entry_id": old_entry_id},
+                )
             messages.success(request, "Anlage storniert.")
             return redirect("assets")
 

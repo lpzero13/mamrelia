@@ -25,7 +25,7 @@
       <form class="period" method="get">{% icon "calendar-days" %}<select name="jahr" aria-label="Jahr für Gewinn und Verlauf">{% for y in years %}<option {% if y == year %}selected{% endif %}>{{ y }}</option>{% endfor %}</select>{% icon "chevron-down" %}<noscript><button>Anzeigen</button></noscript></form>
     </div>
     <div class="legend"><span>Einnahmen</span><span>Ausgaben</span></div>
-    {% if has_payments %}
+    {% if has_cash_payments %}
     <div class="plot">
       <div class="scale" aria-hidden="true">{% for n in ticks %}<div>{{ n }} €</div>{% endfor %}</div>
       <div class="months">

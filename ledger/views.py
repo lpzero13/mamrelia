@@ -170,6 +170,7 @@ def home(request):
             "sums": result["sums"],
             "euer": euer_data,
             "has_payments": bool(result["lines"]) or bool(euer_data["afa_cents"]),
+            "has_cash_payments": bool(result["lines"]),
             "incoming": sum(e.remaining for e in open_items if e.income),
             "outgoing": sum(e.remaining for e in open_items if not e.income),
             "overdue": sum(bool(e.due and e.due < today) for e in open_items),

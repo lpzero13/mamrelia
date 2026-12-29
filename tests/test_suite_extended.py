@@ -734,3 +734,385 @@ class ExtendedSuiteTests(TestCase):
         csrf_client = Client(enforce_csrf_checks=True)
         csrf_client.force_login(self.manager)
         self.assertEqual(csrf_client.post("/beleg-auslesen/").status_code, 403)
+
+    def test_invoice_sender_bank_defaults_persistence_and_pdf_formatting(self):
+        from pypdf import PdfReader
+
+        from ledger.models import Audit
+        from ledger.pdf import format_bic, format_iban
+
+        self.assertEqual(format_iban("de00123456780000000000"), "DE00 1234 5678 0000 0000 00")
+        self.assertEqual(format_iban("1234567890"), "1234 5678 90")
+        self.assertEqual(format_bic(" mustdeffxxx "), "MUSTDEFFXXX")
+
+        # 1. GET /rechnungen/neu/ defaults save_sender_default=True and opens sender details if empty
+        get_resp = self.client.get("/rechnungen/neu/")
+        self.assertEqual(get_resp.status_code, 200)
+        self.assertTrue(get_resp.context["save_sender_default"])
+        self.assertTrue(get_resp.context["sender_details_open"])
+
+        # 2. Direct "save_sender" action persists Business + TaxProfile without needing invoice lines
+        save_resp = self.client.post(
+            "/rechnungen/neu/",
+            {
+                "submit_action": "save_sender",
+                "sender_business_name": "Praxis Balance",
+                "sender_owner": "Erika Musterfrau",
+                "sender_street": "Parkweg 12",
+                "sender_postal_code": "10115",
+                "sender_city": "Musterstadt",
+                "sender_email": "hallo@beispiel.invalid",
+                "sender_phone": "030 123456",
+                "sender_tax_number": "12/345/67890",
+                "sender_account_holder": "Erika Musterfrau",
+                "sender_bank_name": "Musterbank Süd",
+                "sender_iban": "de00123456780000000000",
+                "sender_bic": "mustdeffxxx",
+                "recipient_name": "Zwischenstand Studio",
+                "line_title": [""],
+                "line_price": [""],
+            },
+        )
+        self.assertEqual(save_resp.status_code, 200)
+        self.assertTrue(save_resp.context["sender_saved"])
+        self.assertFalse(save_resp.context["form"].errors)
+        self.assertContains(save_resp, "Zwischenstand Studio")
+
+        biz = Business.objects.get()
+        tp = get_tax_profile()
+        self.assertEqual(biz.name, "Praxis Balance")
+        self.assertEqual(biz.owner, "Erika Musterfrau")
+        self.assertEqual(tp.account_holder, "Erika Musterfrau")
+        self.assertEqual(tp.bank_name, "Musterbank Süd")
+        self.assertEqual(tp.iban, "DE00 1234 5678 0000 0000 00")
+        self.assertEqual(tp.bic, "MUSTDEFFXXX")
+        self.assertTrue(
+            Audit.objects.filter(action="Absender- & Bankdaten als Standard gespeichert").exists()
+        )
+
+        # 3. AJAX save_sender returns JSON and updates defaults cleanly
+        ajax_resp = self.client.post(
+            "/rechnungen/neu/",
+            {
+                "submit_action": "save_sender",
+                "sender_business_name": "Praxis Balance",
+                "sender_owner": "Erika Musterfrau",
+                "sender_account_holder": "Erika Musterfrau",
+                "sender_bank_name": "Musterbank Nord",
+                "sender_iban": "de00 1234 5678 0000 0000 00",
+                "sender_bic": "mustdeffxxx",
+            },
+            HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+        )
+        self.assertEqual(ajax_resp.status_code, 200)
+        self.assertTrue(ajax_resp.json()["ok"])
+        self.assertEqual(ajax_resp.json()["sender"]["bank_name"], "Musterbank Nord")
+
+        # 4. Opening a brand-new invoice prefills all saved sender & bank defaults
+        fresh_resp = self.client.get("/rechnungen/neu/")
+        self.assertEqual(fresh_resp.context["sender_preview"]["bank_name"], "Musterbank Nord")
+        self.assertEqual(
+            fresh_resp.context["sender_preview"]["iban"], "DE00 1234 5678 0000 0000 00"
+        )
+        self.assertEqual(fresh_resp.context["sender_preview"]["account_holder"], "Erika Musterfrau")
+
+        # 5. Non-staff cannot save global defaults (403 on save_sender; ignored on draft)
+        non_staff = User.objects.create_user("Buchhaltung-Test", password="test")
+        self.client.force_login(non_staff)
+        self.assertEqual(
+            self.client.post(
+                "/rechnungen/neu/",
+                {"submit_action": "save_sender", "sender_iban": "DE99000000000000000000"},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/rechnungen/neu/",
+                {
+                    "submit_action": "draft",
+                    "save_sender_default": "1",
+                    "sender_iban": "DE99000000000000000000",
+                    "recipient_name": "Studio Gast",
+                    "issue_day": "2026-06-01",
+                    "line_title": ["Kurs"],
+                    "line_qty": ["1"],
+                    "line_unit": ["Stunde"],
+                    "line_price": ["50,00"],
+                    "line_vat": ["0"],
+                },
+            ).status_code,
+            302,
+        )
+        self.assertEqual(get_tax_profile().iban, "DE00 1234 5678 0000 0000 00")
+
+        # 6. Submitting "issue" while vat_status=="unknown" still preserves draft + new defaults
+        self.client.force_login(self.manager)
+        issue_fail_resp = self.client.post(
+            "/rechnungen/neu/",
+            {
+                "submit_action": "issue",
+                "save_sender_default": "1",
+                "sender_business_name": "Praxis Balance",
+                "sender_owner": "Erika Musterfrau",
+                "sender_street": "Parkweg 12",
+                "sender_postal_code": "10115",
+                "sender_city": "Musterstadt",
+                "sender_tax_number": "12/345/67890",
+                "sender_account_holder": "Erika Musterfrau",
+                "sender_bank_name": "Musterbank Nord",
+                "sender_iban": "de89370400440532013000",
+                "sender_bic": "cobadeffxxx",
+                "recipient_name": "Studio Ost",
+                "recipient_address": "Ostweg 5\n10115 Musterstadt",
+                "issue_day": "2026-06-15",
+                "service_day": "2026-06-14",
+                "due_day": "2026-06-29",
+                "line_title": ["Pilates Kurs"],
+                "line_qty": ["2"],
+                "line_unit": ["Stunde"],
+                "line_price": ["80,00"],
+                "line_vat": ["0"],
+            },
+        )
+        self.assertEqual(issue_fail_resp.status_code, 302)
+        saved_draft = Invoice.objects.get(recipient_name="Studio Ost")
+        self.assertEqual(saved_draft.status, "draft")
+        self.assertEqual(get_tax_profile().iban, "DE89 3704 0044 0532 0130 00")
+        self.assertEqual(get_tax_profile().bic, "COBADEFFXXX")
+
+        # 7. Now set VAT status, issue the draft, and inspect structured PDF Bankverbindung + detail context
+        tp = get_tax_profile()
+        tp.vat_status = "small_business"
+        tp.prior_year_revenue_cents = 500000
+        tp.save()
+        issued = issue_invoice(saved_draft.pk, self.manager)
+        pdf_text = "\n".join(
+            page.extract_text() or ""
+            for page in PdfReader(io.BytesIO(issued.pdf_document.content)).pages
+        )
+        self.assertIn("Bankverbindung", pdf_text)
+        self.assertIn("Kontoinhaber", pdf_text)
+        self.assertIn("Erika Musterfrau", pdf_text)
+        self.assertIn("Musterbank Nord", pdf_text)
+        self.assertIn("DE89 3704 0044 0532 0130 00", pdf_text)
+        self.assertIn("COBADEFFXXX", pdf_text)
+        self.assertIn(f"Verwendungszweck: {issued.number}", pdf_text)
+
+        detail_resp = self.client.get(f"/rechnungen/{issued.pk}/")
+        self.assertEqual(detail_resp.status_code, 200)
+        self.assertTrue(detail_resp.context["has_bank"])
+        self.assertEqual(detail_resp.context["sender"]["iban"], "DE89 3704 0044 0532 0130 00")
+        self.assertEqual(
+            detail_resp.context["sender"]["account_holder_effective"], "Erika Musterfrau"
+        )
+
+        # 8. Editing a draft with 0 lines still provides a starter line row
+        empty_draft = Invoice.objects.create(
+            recipient_name="Leer Entwurf", issue_day=date(2026, 6, 20)
+        )
+        empty_edit = self.client.get(f"/rechnungen/{empty_draft.pk}/bearbeiten/")
+        self.assertEqual(empty_edit.status_code, 200)
+        self.assertEqual(len(empty_edit.context["lines"]), 1)
+
+        # 9. Settings TaxProfileForm persists account_holder and normalizes IBAN/BIC
+        prefs_resp = self.client.post(
+            "/einstellungen/",
+            {
+                "action": "tax_profile",
+                "vat_status": "small_business",
+                "prior_year_eur": "5000,00",
+                "other_revenue_eur": "0,00",
+                "street": "Parkweg 12",
+                "postal_code": "10115",
+                "city": "Musterstadt",
+                "email": "hallo@beispiel.invalid",
+                "phone": "",
+                "tax_number": "12/345/67890",
+                "account_holder": "Praxis Balance Inh. Musterfrau",
+                "bank_name": "Musterbank West",
+                "iban": "de11222233334444555566",
+                "bic": "westdeffxxx",
+                "invoice_prefix": "RE-",
+                "next_invoice_seq": "2",
+                "payment_terms_days": "14",
+                "default_intro": "Danke",
+                "default_outro": "Bitte überweisen",
+            },
+        )
+        self.assertEqual(prefs_resp.status_code, 302)
+        tp = get_tax_profile()
+        self.assertEqual(tp.account_holder, "Praxis Balance Inh. Musterfrau")
+        self.assertEqual(tp.iban, "DE11 2222 3333 4444 5555 66")
+        self.assertEqual(tp.bic, "WESTDEFFXXX")
+
+    def test_audit_regressions_payment_encrypted_pdf_assets_and_euer(self):
+        import uuid
+
+        from pypdf import PdfReader, PdfWriter
+
+        from ledger.pdf import PDFCanvas, render_euer_summary_pdf
+
+        # 1. invoice_pay: invalid PaymentForm amount must NOT silently pay the full invoice;
+        #    duplicate key must be idempotent; stale revision & invalid account must be rejected.
+        tp = get_tax_profile()
+        tp.vat_status = "small_business"
+        tp.prior_year_revenue_cents = 100000
+        tp.save()
+        inv = Invoice.objects.create(
+            recipient_name="Studio Prüfung",
+            issue_day=date(2026, 5, 1),
+            vat_status="small_business",
+        )
+        InvoiceLine.objects.create(
+            invoice=inv, position=1, title="Kurs", quantity_hundredths=100, unit_cents=20000
+        )
+        inv = issue_invoice(inv.pk, self.manager)
+        pay_key = str(uuid.uuid4())
+        # Invalid amount -> invoice MUST remain completely unpaid (remaining == 20000)
+        resp_bad = self.client.post(
+            f"/rechnungen/{inv.pk}/bezahlt/",
+            {
+                "key": pay_key,
+                "revision": str(inv.entry.revision),
+                "amount": "ungueltig",
+                "day": "2026-05-05",
+                "account": "bank",
+            },
+        )
+        self.assertEqual(resp_bad.status_code, 302)
+        inv.refresh_from_db()
+        self.assertEqual(inv.remaining, 20000)
+
+        # Valid partial payment + duplicate key double-click -> only paid once (no 500!)
+        payload = {
+            "key": pay_key,
+            "revision": str(inv.entry.revision),
+            "amount": "50,00",
+            "day": "2026-05-05",
+            "account": "bank",
+        }
+        self.assertEqual(
+            self.client.post(f"/rechnungen/{inv.pk}/bezahlt/", payload).status_code, 302
+        )
+        self.assertEqual(
+            self.client.post(f"/rechnungen/{inv.pk}/bezahlt/", payload).status_code, 302
+        )
+        inv.refresh_from_db()
+        self.assertEqual(inv.remaining, 15000)
+
+        # Stale revision rejected
+        self.assertEqual(
+            self.client.post(
+                f"/rechnungen/{inv.pk}/bezahlt/",
+                {
+                    "key": str(uuid.uuid4()),
+                    "revision": "1",
+                    "amount": "50,00",
+                    "day": "2026-05-06",
+                    "account": "bank",
+                },
+            ).status_code,
+            302,
+        )
+        inv.refresh_from_db()
+        self.assertEqual(inv.remaining, 15000)
+
+        # Invalid account rejected in quick check-off
+        self.assertEqual(
+            self.client.post(
+                f"/rechnungen/{inv.pk}/bezahlt/", {"day": "2026-05-06", "account": "invalid_acc"}
+            ).status_code,
+            302,
+        )
+        inv.refresh_from_db()
+        self.assertEqual(inv.remaining, 15000)
+
+        # 2. Encrypted PDF on /beleg-auslesen/ returns clean warning JSON (no HTTP 500)
+        cv = PDFCanvas()
+        cv.draw_text(50, 780, "Geheim", size=10)
+        writer = PdfWriter()
+        writer.append(PdfReader(io.BytesIO(cv.build())))
+        writer.encrypt("test-pass")
+        enc_buf = io.BytesIO()
+        writer.write(enc_buf)
+        enc_resp = self.client.post(
+            "/beleg-auslesen/",
+            {
+                "file": SimpleUploadedFile(
+                    "geschuetzt.pdf", enc_buf.getvalue(), content_type="application/pdf"
+                )
+            },
+        )
+        self.assertEqual(enc_resp.status_code, 200)
+        self.assertFalse(enc_resp.json()["ok"])
+        self.assertIn("passwortgeschützt", enc_resp.json()["warning"])
+
+        # 3. Voiding an Asset releases its OneToOne entry; dispose on void asset is ignored
+        purchase = Entry.objects.create(
+            kind="cost", title="Kamera", day=date(2026, 2, 1), cents=90000, category="it"
+        )
+        Payment.objects.create(entry=purchase, day=date(2026, 2, 1), account="private", cents=90000)
+        asset = Asset.objects.create(
+            name="Kamera",
+            category="it",
+            purchase_day=date(2026, 2, 1),
+            cost_cents=90000,
+            method="linear",
+            useful_years=3,
+            entry=purchase,
+        )
+        # Private-paid activated asset keeps KZ 123 (deposit_cents) consistent with full cash report
+        euer_priv = euer_report(2026)
+        self.assertEqual(euer_priv["deposit_cents"], 90000)
+        self.assertTrue(
+            any(
+                row["code"] == "KZ 123 · Zeile 108" and row["cents"] == 90000
+                for row in euer_priv["euer_lines"]
+            )
+        )
+
+        # Void releases purchase entry so a new asset can be linked cleanly
+        self.assertEqual(
+            self.client.post(f"/anlagen/{asset.pk}/", {"action": "void"}).status_code, 302
+        )
+        asset.refresh_from_db()
+        self.assertTrue(asset.void)
+        self.assertIsNone(asset.entry_id)
+        # Dispose on already-voided asset does not set disposal_day
+        self.client.post(
+            f"/anlagen/{asset.pk}/",
+            {"action": "dispose", "disposal_day": "2026-06-01", "disposal_eur": "100,00"},
+        )
+        asset.refresh_from_db()
+        self.assertIsNone(asset.disposal_day)
+
+        # 4. Pool asset sold after year 5 still records disposal proceeds
+        pool = Asset.objects.create(
+            name="Sammelposten 2020",
+            purchase_day=date(2020, 3, 1),
+            cost_cents=50000,
+            method="pool",
+            useful_years=5,
+            disposal_day=date(2026, 4, 1),
+            disposal_cents=12000,
+        )
+        self.assertEqual(asset_schedule(pool)[2026]["disposal_proceeds"], 12000)
+
+        # 5. EÜR summary PDF includes KZ 240 deduction when exempt_in_cents > 0
+        exempt = Entry.objects.create(
+            kind="income",
+            title="Übungsleiter",
+            day=date(2026, 3, 1),
+            cents=50000,
+            category="exempt_in",
+        )
+        Payment.objects.create(entry=exempt, day=date(2026, 3, 1), account="bank", cents=50000)
+        euer_ex = euer_report(2026)
+        pdf_euer = render_euer_summary_pdf(
+            2026, Business.objects.get(), euer_ex, kleinunternehmer_check(2026)
+        )
+        pdf_euer_text = "\n".join(
+            p.extract_text() or "" for p in PdfReader(io.BytesIO(pdf_euer)).pages
+        )
+        self.assertIn("KZ 240", pdf_euer_text)

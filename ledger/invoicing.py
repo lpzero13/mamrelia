@@ -10,8 +10,10 @@ from django.db import transaction
 from django.utils import timezone
 
 from .domain import entries, pay, record, report
-from .models import Business, Document, Entry, Invoice, InvoiceLine, TaxProfile
-from .pdf import render_invoice_pdf
+from .models import ACCOUNTS, Business, Document, Entry, Invoice, InvoiceLine, Payment, TaxProfile
+from .pdf import format_bic, format_iban, render_invoice_pdf
+
+VALID_ACCOUNT_KEYS = {k for k, _ in ACCOUNTS}
 
 # § 19 UStG thresholds in effect from 2025 (Jahressteuergesetz 2024):
 # Prior calendar year <= 25.000 EUR, current calendar year <= 100.000 EUR.
@@ -204,6 +206,22 @@ def _next_invoice_number(profile, issue_day, kind="invoice"):
         seq += 1
 
 
+SENDER_FIELD_LIMITS = {
+    "business_name": 90,
+    "owner": 100,
+    "street": 120,
+    "postal_code": 16,
+    "city": 80,
+    "email": 120,
+    "phone": 40,
+    "tax_number": 60,
+    "account_holder": 120,
+    "bank_name": 100,
+    "iban": 42,
+    "bic": 20,
+}
+
+
 def _sender_snapshot(business, profile):
     return {
         "business_name": business.name,
@@ -214,10 +232,71 @@ def _sender_snapshot(business, profile):
         "email": profile.email,
         "phone": profile.phone,
         "tax_number": profile.tax_number,
+        "account_holder": profile.account_holder,
         "bank_name": profile.bank_name,
-        "iban": profile.iban,
-        "bic": profile.bic,
+        "iban": format_iban(profile.iban),
+        "bic": format_bic(profile.bic),
     }
+
+
+def merge_sender_snapshot(defaults, snapshot=None):
+    """Overlay non-empty snapshot fields onto current defaults and normalize IBAN/BIC."""
+    merged = dict(defaults)
+    for key, val in (snapshot or {}).items():
+        if val not in (None, ""):
+            merged[key] = val
+    merged["iban"] = format_iban(merged.get("iban"))
+    merged["bic"] = format_bic(merged.get("bic"))
+    return merged
+
+
+def normalize_sender_data(raw_data, base):
+    """Extract and normalize sender_* values cleanly to exact model field limits."""
+    result = dict(base)
+    for field, limit in SENDER_FIELD_LIMITS.items():
+        post_key = f"sender_{field}"
+        if post_key in raw_data:
+            val = (raw_data.get(post_key) or "").strip()
+            if field == "iban":
+                val = format_iban(val)
+            elif field == "bic":
+                val = format_bic(val)
+            else:
+                val = val[:limit]
+            result[field] = val
+    return result
+
+
+def save_sender_defaults(user, business, profile, sender_data):
+    """Persist sender, tax, and bank details permanently to Business & TaxProfile with audit."""
+    business.name = (sender_data.get("business_name") or "").strip()[:90] or business.name
+    business.owner = (sender_data.get("owner") or "").strip()[:100] or business.owner
+    business.save(update_fields=["name", "owner"])
+    for pf in (
+        "street",
+        "postal_code",
+        "city",
+        "email",
+        "phone",
+        "tax_number",
+        "account_holder",
+        "bank_name",
+    ):
+        setattr(profile, pf, (sender_data.get(pf) or "").strip()[: SENDER_FIELD_LIMITS[pf]])
+    profile.iban = format_iban(sender_data.get("iban"))
+    profile.bic = format_bic(sender_data.get("bic"))
+    profile.save()
+    record(
+        user,
+        "Absender- & Bankdaten als Standard gespeichert",
+        data={
+            "business_name": business.name,
+            "owner": business.owner,
+            "bank_name": profile.bank_name,
+            "has_iban": bool(profile.iban),
+            "has_tax_number": bool(profile.tax_number),
+        },
+    )
 
 
 @transaction.atomic
@@ -250,10 +329,7 @@ def issue_invoice(invoice_pk, user):
 
     invoice.number = _next_invoice_number(profile, invoice.issue_day, kind="invoice")
     defaults = _sender_snapshot(business, profile)
-    if invoice.sender_snapshot:
-        invoice.sender_snapshot = {**defaults, **invoice.sender_snapshot}
-    else:
-        invoice.sender_snapshot = defaults
+    invoice.sender_snapshot = merge_sender_snapshot(defaults, invoice.sender_snapshot)
     if not invoice.due_day:
         invoice.due_day = invoice.issue_day + timedelta(days=profile.payment_terms_days)
     invoice.status = "issued"
@@ -304,12 +380,20 @@ def issue_invoice(invoice_pk, user):
 
 
 @transaction.atomic
-def mark_invoice_paid(invoice_pk, user, paid_day, account, cents=None, key=None):
+def mark_invoice_paid(
+    invoice_pk, user, paid_day, account, cents=None, key=None, expected_revision=None
+):
     """Check off an issued invoice with an actual payment date and account."""
+    if account not in VALID_ACCOUNT_KEYS:
+        raise ValidationError("Bitte einen gültigen Zahlungsweg auswählen.")
     invoice = Invoice.objects.select_related("entry").get(pk=invoice_pk)
     if invoice.status != "issued" or not invoice.entry_id:
         raise ValidationError("Nur ausgestellte Rechnungen können als bezahlt markiert werden.")
+    if key and Payment.objects.filter(key=key).exists():
+        return invoice
     entry = Entry.objects.get(pk=invoice.entry_id)
+    if expected_revision is not None and expected_revision != entry.revision:
+        raise ValidationError("Der Stand hat sich geändert. Bitte die Seite neu laden.")
     amount_cents = entry.remaining if cents is None else cents
     pay(entry, amount_cents, paid_day, account, key or uuid.uuid4())
     entry.revision += 1
